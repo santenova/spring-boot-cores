@@ -1,0 +1,284 @@
+package com.tactical.core.service;
+
+import com.tactical.core.api.ApiException;
+import com.tactical.core.api.Dtos.RagRequest;
+import com.tactical.core.api.Dtos.RagResult;
+import com.tactical.core.api.Dtos.SearchHit;
+import com.tactical.core.api.Dtos.SearchRequest;
+import com.tactical.core.api.Dtos.SearchResult;
+import com.tactical.core.api.Dtos.TagCount;
+import com.tactical.core.config.TacticalProperties;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.springframework.stereotype.Service;
+
+/**
+ * Runs a pipeline: every step in order, each one reading what the step before it produced, and
+ * one result JSON at the end carrying every step's output, its time and the result of the last
+ * one. A step that fails stops the run with the reason it failed, which is more useful than a
+ * result assembled from half a pipeline.
+ */
+@Service
+public class PipelineRunner {
+
+    /** What the steps have produced so far: the last search's hits, the tag counts, the last text. */
+    private static final class State {
+        List<SearchHit> hits = new ArrayList<>();
+        List<TagCount> tags = new ArrayList<>();
+        String hitsText = "";
+        String tagsText = "";
+        String text = "";
+    }
+
+    private final SearchService search;
+    private final RagService rag;
+    private final OllamaClient ollama;
+    private final PersonaService personas;
+    private final TacticalProperties props;
+
+    /** Wires retrieval, synthesis, the model client, the persona registry and the tuning values. */
+    public PipelineRunner(SearchService search, RagService rag, OllamaClient ollama, PersonaService personas,
+                          TacticalProperties props) {
+        this.search = search;
+        this.rag = rag;
+        this.ollama = ollama;
+        this.personas = personas;
+        this.props = props;
+    }
+
+    /** Executes every step and answers with the result JSON a caller keeps. */
+    public Map<String, Object> run(Map<String, Object> pipeline, Map<String, Object> input) {
+        Map<String, Object> request = input == null ? Map.of() : input;
+        String query = text(request.get("query"));
+        if (query.isBlank()) {
+            throw new ApiException(400, "A query is required to run a pipeline");
+        }
+        List<Map<String, Object>> steps = steps(pipeline);
+        if (steps.isEmpty()) {
+            throw new ApiException(400, "This pipeline has no steps");
+        }
+        String runModel = text(request.get("model"));
+        String runPersona = text(request.get("persona"));
+        State state = new State();
+        List<Map<String, Object>> results = new ArrayList<>();
+        Object last = null;
+        boolean ok = true;
+        String error = "";
+        long started = System.currentTimeMillis();
+        Instant startedAt = Instant.now();
+
+        for (Map<String, Object> step : steps) {
+            String type = text(step.get("type"));
+            // A step may override the model and the persona the run was called with
+            String model = text(step.get("model")).isBlank() ? runModel : text(step.get("model"));
+            String persona = text(step.get("persona")).isBlank() ? runPersona : text(step.get("persona"));
+            String id = text(step.get("id"));
+            long stepStart = System.currentTimeMillis();
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("step", id.isBlank() ? "step-" + (results.size() + 1) : id);
+            result.put("type", type);
+            try {
+                last = execute(step, query, model, persona, state);
+                result.put("ok", true);
+                result.put("output", last);
+                result.put("summary", summary(last));
+            } catch (RuntimeException stepError) {
+                result.put("ok", false);
+                result.put("error", String.valueOf(stepError.getMessage()));
+                result.put("ms", System.currentTimeMillis() - stepStart);
+                results.add(result);
+                ok = false;
+                error = "Step " + result.get("step") + " (" + type + ") failed: " + stepError.getMessage();
+                break;
+            }
+            result.put("ms", System.currentTimeMillis() - stepStart);
+            results.add(result);
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", ok);
+        body.put("id", text(pipeline.get("id")));
+        body.put("name", text(pipeline.get("name")));
+        body.put("query", query);
+        body.put("startedAt", startedAt.toString());
+        body.put("finishedAt", Instant.now().toString());
+        body.put("tookMs", System.currentTimeMillis() - started);
+        body.put("steps", results);
+        body.put("result", last);
+        body.put("hits", state.hits.size());
+        if (!ok) {
+            body.put("error", error);
+        }
+        return body;
+    }
+
+    /**
+     * One step. A search runs BM25, kNN or hybrid, and a search carrying tags becomes the
+     * tag-scoped kNN; a tag count is the cluster's own aggregation; a rag step answers from the
+     * hits of the search before it; an llm step is one completion over the prompt, with the
+     * placeholders filled from what the earlier steps produced.
+     */
+    private Object execute(Map<String, Object> step, String query, String model, String persona, State state) {
+        String type = text(step.get("type")).toLowerCase(Locale.ROOT);
+        switch (type) {
+            case "search": {
+                List<String> tags = strings(step.get("tags"));
+                for (int i = 0; i < tags.size(); i++) {
+                    tags.set(i, render(tags.get(i), query, state));
+                }
+                String mode = text(step.get("mode")).isBlank() ? "text" : text(step.get("mode"));
+                SearchRequest request = new SearchRequest(query, mode, number(step.get("k")),
+                        strings(step.get("cores")), tags);
+                SearchResult result = tags.isEmpty()
+                        ? search.search(request)
+                        : search.tagSearch(tags, request.k(), request.cores());
+                state.hits = new ArrayList<>(result.hits());
+                state.hitsText = hitsText(state.hits);
+                state.text = state.hitsText;
+                return result;
+            }
+            case "tagcounts": {
+                List<TagCount> counts = search.tagCounts(strings(step.get("cores")));
+                state.tags = counts;
+                state.tagsText = tagsText(counts);
+                state.text = state.tagsText;
+                return counts;
+            }
+            case "rag": {
+                if (state.hits.isEmpty()) {
+                    throw new ApiException(409, "No hits from the search before this step - nothing to answer from");
+                }
+                String directive = persona.isBlank() ? null : personas.require(persona).systemPrompt();
+                RagResult result = rag.synthesize(new RagRequest(query, state.hits, number(step.get("limit"))),
+                        directive, model.isBlank() ? null : model);
+                state.text = result.answer();
+                return result;
+            }
+            case "llm": {
+                List<Map<String, String>> messages = new ArrayList<>();
+                if (!persona.isBlank()) {
+                    messages.add(Map.of("role", "system", "content", personas.require(persona).systemPrompt()));
+                }
+                messages.add(Map.of("role", "user", "content", render(text(step.get("prompt")), query, state)));
+                String answer = ollama.chat(messages,
+                        model.isBlank() ? props.ollama().chatModel() : model,
+                        Boolean.TRUE.equals(step.get("json")));
+                state.text = answer;
+                return answer;
+            }
+            default:
+                throw new ApiException(400, "Unknown step type \"" + type + "\"");
+        }
+    }
+
+    /** Fills the placeholders of a prompt or a tag with what the earlier steps produced. */
+    private static String render(String template, String query, State state) {
+        if (template == null) {
+            return "";
+        }
+        return template
+                .replace("{{query}}", query)
+                .replace("{{hits}}", state.hitsText)
+                .replace("{{tags}}", state.tagsText)
+                .replace("{{input}}", state.text);
+    }
+
+    /** The hits as numbered lines, which is the shape a prompt reads best. */
+    private static String hitsText(List<SearchHit> hits) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < hits.size(); i++) {
+            SearchHit hit = hits.get(i);
+            out.append(i + 1).append(". ").append(hit.title());
+            if (hit.snippet() != null && !hit.snippet().isBlank()) {
+                out.append(" - ").append(hit.snippet());
+            }
+            out.append('\n');
+        }
+        return out.toString().trim();
+    }
+
+    /** The tag counts as one line, so a prompt can quote the landscape it is written about. */
+    private static String tagsText(List<TagCount> tags) {
+        StringBuilder out = new StringBuilder();
+        for (TagCount tag : tags) {
+            if (out.length() > 0) {
+                out.append(", ");
+            }
+            out.append(tag.tag()).append(" (").append(tag.count()).append(')');
+        }
+        return out.toString();
+    }
+
+    /** One short line per step, so the result JSON reads without expanding every output. */
+    private static String summary(Object output) {
+        if (output instanceof SearchResult result) {
+            return result.hits().size() + " hits of " + result.total();
+        }
+        if (output instanceof RagResult result) {
+            return result.sources().size() + " sources, " + result.answer().length() + " characters";
+        }
+        if (output instanceof List<?> items) {
+            return items.size() + " rows";
+        }
+        return output == null ? "no output" : String.valueOf(output).length() + " characters";
+    }
+
+    /** The step list of a pipeline document, refused when it is not an array of objects. */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> steps(Map<String, Object> pipeline) {
+        Object value = pipeline.get("steps");
+        if (!(value instanceof List<?> list)) {
+            throw new ApiException(400, "This pipeline has no steps array");
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> map) {
+                out.add((Map<String, Object>) map);
+            }
+        }
+        return out;
+    }
+
+    /** A field read as a comma-separated list, or as the list it already is. */
+    private static List<String> strings(Object value) {
+        List<String> out = new ArrayList<>();
+        if (value == null) {
+            return out;
+        }
+        if (value instanceof List<?> items) {
+            for (Object item : items) {
+                if (item != null && !String.valueOf(item).isBlank()) {
+                    out.add(String.valueOf(item).trim());
+                }
+            }
+            return out;
+        }
+        for (String part : String.valueOf(value).split(",")) {
+            if (!part.isBlank()) {
+                out.add(part.trim());
+            }
+        }
+        return out;
+    }
+
+    /** A numeric field, or null when it was not sent: the services apply their own defaults then. */
+    private static Integer number(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return value == null || String.valueOf(value).isBlank() ? null : Integer.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    /** A field read as text, with null and a missing field both empty. */
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+}
