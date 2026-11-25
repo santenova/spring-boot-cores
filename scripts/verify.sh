@@ -1,27 +1,38 @@
 #!/usr/bin/env bash
-# End-to-end verification of a running tactical-core: installation, persona import, chat with
-# and without a persona, ingest, the three search modes, tag navigation, RAG synthesis, then
-# the background ingest job, the overview report, one RAG chat turn and a core export.
+# End-to-end verification of a running tactical-core: installation, personas imported and
+# defined inline, chat with and without a persona, the four text transforms, one prompt
+# rewritten, ingest, the three search modes, tag
+# navigation, RAG synthesis, then the background ingest job with its cancel, both export
+# formats, the overview report, every file in sample-data posted to the file ingest, and one
+# RAG chat turn.
 #
 #   scripts/verify.sh                                  # http://localhost:8080, core "verify"
 #   scripts/verify.sh http://host:8080 mycore
 #   VERIFY_QUERY="ocean" scripts/verify.sh
 #
 # Every pipeline prints PASS or FAIL with its HTTP status, and a failure echoes the cluster's
-# own error message underneath. The exit code is the number of failed pipelines.
+# own error message underneath. The run stops at once when the service does not answer at all,
+# and the last lines list every pipeline that failed. The exit code is the number of failures.
 set -u
 
 BASE="${1:-http://localhost:8080}"
+BASE="${BASE%/}"
 CORE="${2:-verify}"
 QUERY="${VERIFY_QUERY:-ocean}"
+TIMEOUT="${VERIFY_TIMEOUT:-180}"
 CORE_INDEX="knowledge_core_$CORE"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 pass=0
 fail=0
+FAILED=""
 
 say() { printf '\n== %s ==\n' "$*"; }
+
+# Every request is bounded, so an endpoint that never answers fails its own pipeline instead
+# of holding the whole run open. Raise VERIFY_TIMEOUT on a slow model host.
+curl() { command curl -sS --max-time "$TIMEOUT" "$@"; }
 
 check() { # check <label> <status> <detail>
   if [ "$2" = "200" ]; then
@@ -29,6 +40,7 @@ check() { # check <label> <status> <detail>
     printf '  PASS  %-16s %s\n' "$1" "$3"
   else
     fail=$((fail + 1))
+    FAILED="$FAILED $1"
     printf '  FAIL  %-16s %s (HTTP %s)\n' "$1" "$3" "$2"
     sed -n '1,6p' "$TMP/$1.out" 2>/dev/null | sed 's/^/          /'
   fi
@@ -54,18 +66,92 @@ post_file() { # post_file <label> <path> <file>
   check "$1" "$code" "$2"
 }
 
+put() { # put <label> <path> <json> - an update replaces the definition, so it is a PUT
+  local code
+  code=$(curl -sS -o "$TMP/$1.out" -w '%{http_code}' -X PUT "$BASE$2" \
+    -H 'Content-Type: application/json' -d "$3")
+  check "$1" "$code" "$2"
+}
+
+# expect asserts a pattern is present in a saved response; absent asserts it is not.
+expect() { # expect <label> <file> <pattern> <what>
+  if grep -q -- "$3" "$2" 2>/dev/null; then
+    pass=$((pass + 1))
+    printf '  PASS  %-16s %s\n' "$1" "$4"
+  else
+    fail=$((fail + 1))
+    FAILED="$FAILED $1"
+    printf '  FAIL  %-16s %s\n' "$1" "$4"
+    sed -n '1,6p' "$2" 2>/dev/null | sed 's/^/          /'
+    printf '\n'
+  fi
+}
+
+absent() { # absent <label> <file> <pattern> <what>
+  if grep -q -- "$3" "$2" 2>/dev/null; then
+    fail=$((fail + 1))
+    FAILED="$FAILED $1"
+    printf '  FAIL  %-16s %s\n' "$1" "$4"
+    sed -n '1,6p' "$2" 2>/dev/null | sed 's/^/          /'
+    printf '\n'
+  else
+    pass=$((pass + 1))
+    printf '  PASS  %-16s %s\n' "$1" "$4"
+  fi
+}
+
+check_any() { # check_any <label> <status> <detail> - any 2xx passes, the job's 202 included
+  case "$2" in
+    2??)
+      pass=$((pass + 1))
+      printf '  PASS  %-16s %s (HTTP %s)\n' "$1" "$3" "$2"
+      ;;
+    *)
+      fail=$((fail + 1))
+      FAILED="$FAILED $1"
+      printf '  FAIL  %-16s %s (HTTP %s)\n' "$1" "$3" "$2"
+      sed -n '1,6p' "$TMP/$1.out" 2>/dev/null | sed 's/^/          /'
+      ;;
+  esac
+}
+
+post_any() { # post_any <label> <path> <json>
+  local code
+  code=$(curl -sS -o "$TMP/$1.out" -w '%{http_code}' -X POST "$BASE$2" \
+    -H 'Content-Type: application/json' -d "$3")
+  check_any "$1" "$code" "$2"
+}
+
+del() { # del <label> <path>
+  local code
+  code=$(curl -sS -o "$TMP/$1.out" -w '%{http_code}' -X DELETE "$BASE$2")
+  check "$1" "$code" "$2"
+}
+
+say "0  Preflight - does the service answer at all"
+if ! curl -o "$TMP/preflight.out" "$BASE/api/health"; then
+  printf '  FAIL  %-16s no answer from %s\n' "preflight" "$BASE"
+  printf '          start the jar, or name the host: scripts/verify.sh http://host:8080 mycore\n'
+  exit 1
+fi
+printf '  PASS  %-16s %s/api/health\n' "preflight" "$BASE"
+
 say "1  Installation - the service and both dependencies"
 get health /api/health
 get models /api/models
 
-say "2  Personas - import the shipped sample, then read the registry"
-post personas-import /api/personas/import '{"path":"classpath:sample-data/personas.json"}'
+say "2  Personas - import the export, define one inline, read and remove it"
+post personas-import /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'
 get personas /api/personas
-get persona /api/personas/sentinel
+expect personas-index "$TMP/personas-import.out" 'knowledge_personas' "the personas were written to the persona index"
+get persona /api/personas/magician
+post persona-create /api/personas '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+get persona-created /api/personas/reviewer
+del persona-delete /api/personas/reviewer
 
 say "3  Chat - one complete answer, then a streamed one, each with and without a persona"
 post chat /api/chat '{"prompt":"Reply with the single word: ready"}'
-post chat-persona /api/chat '{"prompt":"Reply with the single word: ready","persona":"sentinel"}'
+post chat-persona /api/chat '{"prompt":"Reply with the single word: ready","persona":"magician"}'
 code=$(curl -sS -N -o "$TMP/stream.out" -w '%{http_code}' -X POST "$BASE/api/chat/stream" \
   -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence."}')
 check stream "$code" "/api/chat/stream"
@@ -74,23 +160,84 @@ if grep -q '"done":true' "$TMP/stream.out" 2>/dev/null; then
   printf '  PASS  %-16s done frame received\n' "stream frames"
 else
   fail=$((fail + 1))
+  FAILED="$FAILED stream-frames"
   printf '  FAIL  %-16s no done frame in the stream\n' "stream frames"
 fi
 code=$(curl -sS -N -o "$TMP/stream-persona.out" -w '%{http_code}' -X POST "$BASE/api/chat/stream" \
-  -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence.","persona":"oracle"}')
-check stream-persona "$code" "/api/chat/stream with persona oracle"
-if grep -q '"persona":"oracle"' "$TMP/stream-persona.out" 2>/dev/null; then
+  -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence.","persona":"angel"}')
+check stream-persona "$code" "/api/chat/stream with persona angel"
+if grep -q '"persona":"angel"' "$TMP/stream-persona.out" 2>/dev/null; then
   pass=$((pass + 1))
   printf '  PASS  %-16s the done frame names the persona\n' "stream persona"
 else
   fail=$((fail + 1))
+  FAILED="$FAILED stream-persona"
   printf '  FAIL  %-16s the done frame did not name the persona\n' "stream persona"
+fi
+
+say "3b Text transforms - correction, translation, improvement and variation"
+get text-modes /api/text/modes
+post text-correct /api/text/transform '{"text":"their going too the market tommorow","mode":"correct"}'
+post text-translate /api/text/transform '{"text":"The report is ready.","mode":"translate","target":"German"}'
+post text-variation /api/text/transform '{"text":"The report is ready.","mode":"variation","count":3,"tone":"formal"}'
+# translate with no target is refused with the list of modes instead of guessing a language
+code=$(curl -sS -o "$TMP/text-refused.out" -w '%{http_code}' -X POST "$BASE/api/text/transform" \
+  -H 'Content-Type: application/json' -d '{"text":"Hello","mode":"translate"}')
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "text-refused" "translate with no target is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED text-refused"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "text-refused" "expected 400 for translate with no target" "$code"
+  sed -n '1,6p' "$TMP/text-refused.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+say "3c Prompt enhancement - one rough prompt rewritten, and a blank one refused"
+get prompt-styles /api/prompt/styles
+post prompt-enhance /api/prompt/enhance '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+expect prompt-rewritten "$TMP/prompt-enhance.out" '"prompt"' "the answer carries a rewritten prompt"
+# a blank prompt is refused rather than sent to the model
+code=$(curl -sS -o "$TMP/prompt-refused.out" -w '%{http_code}' -X POST "$BASE/api/prompt/enhance" \
+  -H 'Content-Type: application/json' -d '{"prompt":""}')
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "prompt-refused" "a blank prompt is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED prompt-refused"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "prompt-refused" "expected 400 for a blank prompt" "$code"
+  sed -n '1,6p' "$TMP/prompt-refused.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+say "3d Persona routing - which imported persona should answer this prompt"
+post persona-route /api/personas/route '{"prompt":"what are the risks of shipping on friday?"}'
+# the route names an imported persona and answers the prompt in its voice
+expect persona-route-id "$TMP/persona-route.out" '"persona":"' "the answer names the persona it chose"
+expect persona-route-vector "$TMP/persona-route.out" 'vector similarity' "the persona was chosen by vector similarity to the persona index"
+expect persona-route-why "$TMP/persona-route.out" '"reason"' "the answer says why that one"
+expect persona-route-reply "$TMP/persona-route.out" '"answer":"' "the prompt was answered by that persona"
+# a blank prompt is refused rather than routed to whatever is first in the registry
+code=$(curl -sS -o "$TMP/route-refused.out" -w '%{http_code}' -X POST "$BASE/api/personas/route" \
+  -H 'Content-Type: application/json' -d '{"prompt":"  "}')
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "route-refused" "a blank prompt is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED route-refused"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "route-refused" "expected 400 for a blank prompt" "$code"
+  sed -n '1,6p' "$TMP/route-refused.out" 2>/dev/null | sed 's/^/          /'
 fi
 
 say "4  Cores - the list the UI shows"
 get cores /api/cores
 
 say "5  Ingest - expand, wide net, tag, embed, bulk index"
+# The shipped sample documents first, so the wide net finds something on a fresh cluster.
+# Not counted: a cluster that already holds documents needs no samples.
+curl -sS -o "$TMP/samples.out" -X POST "$BASE/api/samples/import" \
+  -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1 || true
 post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
 get mapping "/api/cores/$CORE/mapping"
 post mapping-repair "/api/cores/$CORE/mapping" '{}'
@@ -122,17 +269,317 @@ else
   printf '          {"query":"%s","hits":[...]} where the array is from /api/search\n' "$QUERY"
 fi
 
-say "8  Automation, export and reporting"
-post job /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
+say "8  Ingest job - submitted as 202, listed, read by id, then cancelled"
+post_any job-submit /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
 get jobs /api/ingest/jobs
-get report /api/reports/overview
-post rag-chat /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"]}"
-code=$(curl -sS -o "$TMP/export.out" -w '%{http_code}' "$BASE/api/export/cores/$CORE?limit=5")
-check export "$code" "/api/export/cores/$CORE?limit=5"
+JOB_ID=$(grep -o '"id":"[^"]*"' "$TMP/job-submit.out" | head -1 | cut -d'"' -f4)
+if [ -n "$JOB_ID" ]; then
+  get job "/api/ingest/jobs/$JOB_ID"
+  del job-cancel "/api/ingest/jobs/$JOB_ID"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED job-id"
+  printf '  FAIL  %-16s no job id in the submit response\n' "job id"
+fi
 
-say "9  Cleanup - not run, it would drop the documents"
+say "9  Export and reporting - both formats, then the overview"
+get export-ndjson "/api/export/cores/$CORE?format=ndjson&limit=5"
+get export-csv "/api/export/cores/$CORE?format=csv&limit=5"
+get report /api/reports/overview
+
+say "10 File ingest - the array elements, the dry run, the shaping and the ledger"
+# One wrapper object carrying two records: only the elements are indexed, and "sku" is the id.
+printf '{"meta":{"source":"verify"},"records":[{"sku":"A-1","title":"First","price":9.5},{"sku":"A-2","title":"Second","price":12}]}' > "$TMP/records.json"
+
+# The dry run answers with the mapping it would use and writes nothing at all
+code=$(curl -o "$TMP/file-dry.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?dryRun=true&array=records&idField=sku" \
+  -F "file=@$TMP/records.json")
+check file-dry "$code" "/api/ingest/file?dryRun=true&array=records"
+expect file-dry-read "$TMP/file-dry.out" '"documents":2' "the dry run read both array elements"
+expect file-dry-wrote "$TMP/file-dry.out" '"indexed":0' "the dry run indexed nothing"
+
+# A real import: the array elements become documents, the wrapper never does
+code=$(curl -o "$TMP/file-import.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_upload&array=records&idField=sku" \
+  -F "file=@$TMP/records.json")
+check file-import "$code" "/api/ingest/file?index=verify_upload"
+expect file-elements "$TMP/file-import.out" '"indexed":2' "both array elements indexed, the wrapper not"
+expect file-prefix "$TMP/file-import.out" '"index":"knowledge_file_verify_upload"' "the index is knowledge_file_<given>"
+
+# The same file posted twice without naming an index: each upload gets its own name, so the
+# second never replaces the first, and the answer names the index it actually wrote to
+curl -sS -o "$TMP/file-auto1.out" -X POST "$BASE/api/ingest/file?array=records" -F "file=@$TMP/records.json"
+curl -sS -o "$TMP/file-auto2.out" -X POST "$BASE/api/ingest/file?array=records" -F "file=@$TMP/records.json"
+IDX1=$(grep -o '"index":"[^"]*"' "$TMP/file-auto1.out" | head -1 | cut -d'"' -f4)
+IDX2=$(grep -o '"index":"[^"]*"' "$TMP/file-auto2.out" | head -1 | cut -d'"' -f4)
+if [ -n "$IDX1" ] && [ "$IDX1" != "$IDX2" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s two uploads, two indices: %s and %s\n' "file-unique" "$IDX1" "$IDX2"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED file-unique"
+  printf '  FAIL  %-16s both uploads used the index %s\n' "file-unique" "${IDX1:-<none>}"
+  sed -n '1,6p' "$TMP/file-auto2.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+# A dense vector per record: vector=embed embeds the text the source fields hold into the
+# "embedding" field, and the mapping declares it at the model's own width
+code=$(curl -o "$TMP/file-vector.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?array=records&vector=embed&source=title" \
+  -F "file=@$TMP/records.json")
+check file-vector "$code" "/api/ingest/file?vector=embed&source=title"
+expect file-vector-field "$TMP/file-vector.out" '"embedding":{"type":"dense_vector"' "the mapping declares a dense_vector field"
+expect file-vector-count "$TMP/file-vector.out" 'Embedded 2 of 2 records' "both records were embedded from title"
+
+# The same request under the shorter names: embed names the fields, densevector the field the
+# vector lands in, and that field is added to every document before it is stored
+code=$(curl -o "$TMP/file-dense.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_dense&array=records&embed=sku,title&densevector=embedded" \
+  -F "file=@$TMP/records.json")
+check file-dense "$code" "/api/ingest/file?embed=sku,title&densevector=embedded"
+expect file-dense-field "$TMP/file-dense.out" '"embedded":{"type":"dense_vector"' "the vector was stored in the field that was named"
+expect file-dense-source "$TMP/file-dense.out" 'from sku, title' "both named fields were embedded"
+
+# More than one source field: source is a comma-separated list, so both fields are read into
+# the one vector, and the log names every field that was used
+code=$(curl -o "$TMP/file-vector-fields.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?array=records&vector=embed&source=sku,title" \
+  -F "file=@$TMP/records.json")
+check file-vector-fields "$code" "/api/ingest/file?vector=embed&source=sku,title"
+expect file-vector-fields-both "$TMP/file-vector-fields.out" 'from sku, title' "both source fields were embedded"
+expect file-vector-fields-one "$TMP/file-vector-fields.out" '"embedding":{"type":"dense_vector"' "the two fields share the one embedding field"
+
+# include keeps only the named fields, so price never reaches the mapping
+code=$(curl -o "$TMP/file-shape.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?dryRun=true&array=records&include=sku,title&idField=sku" \
+  -F "file=@$TMP/records.json")
+check file-shape "$code" "/api/ingest/file?include=sku,title"
+absent file-shape-drop "$TMP/file-shape.out" '"price"' "the excluded field was dropped before the mapping"
+expect file-shape-keyword "$TMP/file-shape.out" '"title":{"type":"keyword"' "a short value maps as keyword"
+
+# CSV is read as records: a byte order mark is dropped, a quoted cell may span lines, and a
+# wrong-width row is skipped with its line number in the warnings
+printf '\357\273\277sku,title\n"A-1","First\nline"\n"A-2","Second"\nbroken,row,extra\n' > "$TMP/records.csv"
+code=$(curl -o "$TMP/file-csv.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_csv&idField=sku" \
+  -F "file=@$TMP/records.csv")
+check file-csv "$code" "/api/ingest/file (CSV)"
+expect file-csv-rows "$TMP/file-csv.out" '"indexed":2' "two CSV records indexed, the short row skipped"
+expect file-csv-warn "$TMP/file-csv.out" 'CSV line' "the skipped row is named in the warnings"
+
+# The same file piped as the request body, carrying its own content type: text/csv is read as
+# records rather than refused for its label
+code=$(curl -o "$TMP/file-piped.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?name=piped.csv&index=verify_piped" \
+  -H 'Content-Type: text/csv' --data-binary @"$TMP/records.csv")
+check file-piped "$code" "/api/ingest/file (piped text/csv)"
+expect file-piped-rows "$TMP/file-piped.out" '"indexed":2' "two CSV rows indexed from a piped body"
+
+# A fully quoted CSV: its first cell parses as a JSON string, so the reader must not mistake
+# the body for JSON and refuse it as one
+printf '"sku","title"\n"A-3","Third"\n"A-4","Fourth"\n' > "$TMP/quoted.csv"
+code=$(curl -o "$TMP/file-quoted.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_quoted&idField=sku" \
+  -F "file=@$TMP/quoted.csv")
+check file-quoted "$code" "/api/ingest/file (fully quoted CSV)"
+expect file-quoted-rows "$TMP/file-quoted.out" '"indexed":2' "a fully quoted CSV indexed as records"
+
+# Two top-level arrays and no array named: one index per array, knowledge_set_<stem>_<stamp>_<field>
+printf '{"videos":[{"id":"v1","title":"One"},{"id":"v2","title":"Two"}],"tweets":[{"id":"t1","text":"a"},{"id":"t2","text":"b"}]}' > "$TMP/set.json"
+code=$(curl -o "$TMP/file-set.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?idField=id" \
+  -F "file=@$TMP/set.json")
+check file-set "$code" "/api/ingest/file (two top-level arrays)"
+expect file-set-mode "$TMP/file-set.out" '"mode":"set"' "the file was imported as a set"
+expect file-set-videos "$TMP/file-set.out" '_videos"' "one index for the videos array"
+expect file-set-tweets "$TMP/file-set.out" '_tweets"' "one index for the tweets array"
+expect file-set-count "$TMP/file-set.out" '"indexed":4' "all four records imported, two per index"
+
+# recreate=false refuses to replace an index that is already there
+code=$(curl -o "$TMP/file-keep.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_upload&recreate=false&array=records" \
+  -F "file=@$TMP/records.json")
+if [ "$code" = "409" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "file-keep" "recreate=false refuses to replace the index (HTTP 409)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED file-keep"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "file-keep" "expected 409 for an existing index" "$code"
+  sed -n '1,6p' "$TMP/file-keep.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+# append=true adds a second file to the index that is already there: the first file's
+# documents stay, and the new one is added beside them
+printf '{"records":[{"sku":"B-1","title":"Third","price":3}]}' > "$TMP/records2.json"
+code=$(curl -o "$TMP/file-append.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_upload&array=records&idField=sku&append=true" \
+  -F "file=@$TMP/records2.json")
+check file-append "$code" "/api/ingest/file?append=true"
+expect file-append-added "$TMP/file-append.out" '"indexed":1' "the second file was added to the same index"
+expect file-append-kept "$TMP/file-append.out" 'Appended to' "the index was kept and its mapping extended"
+
+# idMode=create rejects the ids that are already stored instead of overwriting them; the two
+# ids are the ones the first import wrote, so they are still there after the append
+code=$(curl -o "$TMP/file-dupe.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_upload&array=records&idField=sku&append=true&idMode=create" \
+  -F "file=@$TMP/records.json")
+check file-dupe "$code" "/api/ingest/file?idMode=create"
+expect file-dupe-reject "$TMP/file-dupe.out" '"failed":2' "both existing ids were rejected, not overwritten"
+
+# A JSON body with no array is refused rather than indexed whole
+printf '{"only":"an object"}' > "$TMP/noarray.json"
+code=$(curl -o "$TMP/file-noarray.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?dryRun=true" \
+  -F "file=@$TMP/noarray.json")
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "file-noarray" "JSON without an array is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED file-noarray"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "file-noarray" "expected 400 for JSON without an array" "$code"
+  sed -n '1,6p' "$TMP/file-noarray.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+# Every import lands in the ledger, so it can be audited or replayed
+IMPORT_ID=$(grep -o '"importId":"[^"]*"' "$TMP/file-import.out" | head -1 | cut -d'"' -f4)
+get imports "/api/ingest/imports?limit=10"
+if [ -n "$IMPORT_ID" ] && grep -q "$IMPORT_ID" "$TMP/imports.out" 2>/dev/null; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "file-ledger" "the ledger lists $IMPORT_ID"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED file-ledger"
+  printf '  FAIL  %-16s %s\n' "file-ledger" "the import id is missing from the ledger"
+  sed -n '1,6p' "$TMP/imports.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+say "11 File ingest - every file in sample-data"
+# The shipped samples, posted at the endpoint as they are: an NDJSON stream, the 415 entry
+# persona export and the 36,937 row quote corpus. Each one takes a different read path, and the
+# expected counts are the files' own record counts.
+SAMPLES="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/sample-data"
+have() { [ -f "$SAMPLES/$1" ]; }
+skip() { printf '  SKIP  %-16s %s\n' "$1" "$2"; }
+
+if have documents.ndjson; then
+  code=$(curl -o "$TMP/sample-ndjson.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_documents" \
+    -F "file=@$SAMPLES/documents.ndjson")
+  check sample-ndjson "$code" "/api/ingest/file (documents.ndjson)"
+  expect sample-ndjson-count "$TMP/sample-ndjson.out" '"indexed":24' "all 24 NDJSON documents indexed"
+  expect sample-ndjson-index "$TMP/sample-ndjson.out" '"index":"knowledge_file_verify_documents"' "the index is knowledge_file_verify_documents"
+else
+  skip sample-ndjson "no $SAMPLES/documents.ndjson"
+fi
+
+if have personas-export.json; then
+  # 415 personas, shaped down to three fields: the dry run proves a real export can be trimmed
+  code=$(curl -o "$TMP/sample-export-shape.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?dryRun=true&include=name,instructions,category&idField=name" \
+    -F "file=@$SAMPLES/personas-export.json")
+  check sample-export-shape "$code" "/api/ingest/file (personas-export.json, include)"
+  expect sample-export-count "$TMP/sample-export-shape.out" '"documents":415' "all 415 personas read from the export"
+  absent sample-export-trim "$TMP/sample-export-shape.out" '"example_prompts"' "the include kept only the named fields"
+
+  code=$(curl -o "$TMP/sample-export.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_personas_export&include=name,instructions,category&idField=name" \
+    -F "file=@$SAMPLES/personas-export.json")
+  check sample-export "$code" "/api/ingest/file (personas-export.json)"
+  expect sample-export-imported "$TMP/sample-export.out" '"indexed":415' "all 415 personas indexed under their name"
+else
+  skip sample-export "no $SAMPLES/personas-export.json"
+fi
+
+if have quotes.csv; then
+  # A header row and 36,937 quoted rows: the dry run parses and types the whole corpus, and
+  # writes nothing, so the biggest sample costs no documents
+  code=$(curl -o "$TMP/sample-quotes.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?dryRun=true" \
+    -F "file=@$SAMPLES/quotes.csv")
+  check sample-quotes "$code" "/api/ingest/file (quotes.csv)"
+  expect sample-quotes-count "$TMP/sample-quotes.out" '"documents":36937' "all 36,937 quote rows read"
+  expect sample-quotes-text "$TMP/sample-quotes.out" '"quote":{"type":"text"' "the long quote column mapped as text"
+  expect sample-quotes-keyword "$TMP/sample-quotes.out" '"fields":{"keyword":{"type":"keyword"' "the long column keeps a keyword subfield for exact match"
+else
+  skip sample-quotes "no $SAMPLES/quotes.csv"
+fi
+
+say "11b Url ingest - a file that already lives at an address, streamed in"
+# The service's own pipeline list is the remote file: an array of objects, reachable from the
+# script, so the whole path is exercised without depending on an outside host
+code=$(curl -o "$TMP/http-dry.out" -w '%{http_code}' -X POST "$BASE/api/ingest/http?url=$BASE/api/pipeline&dryRun=true&idField=id&stream=false")
+check http-dry "$code" "/api/ingest/http?stream=false"
+expect http-dry-read "$TMP/http-dry.out" '"documents":' "the remote file was read and typed"
+expect http-dry-wrote "$TMP/http-dry.out" '"indexed":0' "the dry run wrote nothing"
+
+# The streaming interface: the fetch frame, then the done frame carrying the import result
+code=$(curl -sS -N -o "$TMP/http-stream.out" -w '%{http_code}' -X POST "$BASE/api/ingest/http?url=$BASE/api/pipeline&index=verify_http&idField=id")
+check http-stream "$code" "/api/ingest/http (streaming)"
+expect http-fetch "$TMP/http-stream.out" '"phase":"fetch"' "the stream opened with the fetch frame"
+expect http-done "$TMP/http-stream.out" '"done":true' "the stream closed with the import result"
+expect http-source "$TMP/http-stream.out" '"source":"http"' "the result says where the file came from"
+
+# Both imports above are in the ingest log, with their parameters and their counts
+get ingest-log "/api/ingest/log?limit=10"
+expect log-http "$TMP/ingest-log.out" '"endpoint":"/api/ingest/http"' "the url import was logged"
+expect log-core "$TMP/ingest-log.out" '"endpoint":"/api/ingest"' "the core ingest was logged too"
+expect log-request "$TMP/ingest-log.out" '"request"' "each entry keeps the request it was given"
+
+# Only http and https are fetched, so a local path can never be read this way
+code=$(curl -o "$TMP/http-refused.out" -w '%{http_code}' -X POST "$BASE/api/ingest/http?url=file:///etc/passwd&stream=false")
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "http-refused" "a file: url is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED http-refused"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "http-refused" "expected 400 for a file: url" "$code"
+  sed -n '1,6p' "$TMP/http-refused.out" 2>/dev/null | sed 's/^/          /'
+fi
+
+say "12 Pipelines - seeded, listed, read, built from a component, run, updated, deleted"
+get pipeline-list /api/pipeline
+expect pipeline-seeded "$TMP/pipeline-list.out" '"hybrid-cited-answer"' "the sample pipelines are stored"
+expect pipeline-seeded-more "$TMP/pipeline-list.out" '"full-audit"' "the ten test samples are stored too"
+get pipeline-components /api/pipeline/components
+expect pipeline-component-key "$TMP/pipeline-components.out" '"key":"search.hybrid"' "the component list names every step it can add"
+expect pipeline-component-endpoint "$TMP/pipeline-components.out" '"endpoint":"POST /api/search"' "each component names the endpoint it mirrors"
+get pipeline-one /api/pipeline/hybrid-cited-answer
+expect pipeline-steps "$TMP/pipeline-one.out" '"steps"' "one pipeline comes back as its whole JSON definition"
+post pipeline-create /api/pipeline '{"name":"Verify pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":3}]}'
+expect pipeline-created "$TMP/pipeline-create.out" '"id":"verify-pipeline"' "the id was slugged from the name"
+post pipeline-add /api/pipeline/verify-pipeline/steps '{"component":"llm.brief"}'
+expect pipeline-added "$TMP/pipeline-add.out" '"from":"llm.brief"' "the component was appended as a step of the pipeline"
+post pipeline-run /api/pipeline/verify-pipeline/run "{\"query\":\"$QUERY\"}"
+expect pipeline-ok "$TMP/pipeline-run.out" '"ok":true' "every step ran and the result JSON is complete"
+expect pipeline-result "$TMP/pipeline-run.out" '"result"' "the last step's output is the result"
+put pipeline-update /api/pipeline/verify-pipeline '{"name":"Verify pipeline, renamed","steps":[{"id":"s1","type":"search","mode":"text","k":2},{"id":"s2","type":"llm","prompt":"One line on {{query}} from: {{hits}}"}]}'
+expect pipeline-renamed "$TMP/pipeline-update.out" 'renamed' "the update replaced the steps"
+del pipeline-step /api/pipeline/verify-pipeline/steps/s2
+absent pipeline-step-gone "$TMP/pipeline-step.out" '"id":"s2"' "the removed step is gone"
+del pipeline-delete /api/pipeline/verify-pipeline
+get pipeline-after /api/pipeline
+absent pipeline-gone "$TMP/pipeline-after.out" 'verify-pipeline' "the deleted pipeline is gone from the list"
+
+say "13 RAG chat - search, resolve and answer in one call, as a persona"
+post rag-chat /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"],\"persona\":\"magician\"}"
+
+say "13b S3 profiles - the tenant registry the import reads"
+get s3-profiles /api/ingest/s3/profiles
+expect s3-default "$TMP/s3-profiles.out" '"default"' "the listing names the default profile"
+expect s3-tenant "$TMP/s3-profiles.out" '"tenant"' "every profile carries the tenant its indices are named with"
+absent s3-secret "$TMP/s3-profiles.out" '"secretKey"' "no credential is returned"
+
+# The import itself needs a bucket that answers, so it runs only when S3_VERIFY=true and a
+# profile points at one. The dry run reads the object and names the index without writing.
+if [ "${S3_VERIFY:-false}" = "true" ]; then
+  say "13c S3 import - one object into a tenant-prefixed index"
+  post s3-ingest '/api/ingest/s3?stream=false&dryRun=true&limit=1' '{}'
+  expect s3-tenant-index "$TMP/s3-ingest.out" '"indexPrefix":"knowledge_s3_' "the import names the tenant-prefixed index"
+fi
+
+say "14 Cleanup - not run, it would drop the documents"
+printf '  curl -X DELETE %s/knowledge_file_verify_http\n' "$BASE"
 printf '  curl -X DELETE %s/api/cores/%s\n' "$BASE" "$CORE_INDEX"
+printf '  curl -X DELETE %s/knowledge_file_verify_upload\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_csv\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_piped\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_quoted\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_documents\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_personas\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_personas_export\n' "$BASE"
+printf '  # the split indices: knowledge_set_verify_set_<stamp>_videos and _tweets\n'
+printf '  # the two auto-named uploads: knowledge_file_records_<stamp>, one per upload\n'
 
 say "Result"
 printf '  %s passed, %s failed\n' "$pass" "$fail"
+if [ "$fail" -gt 0 ]; then
+  printf '  failed:%s\n' "$FAILED"
+  [ "$fail" -gt 125 ] && fail=125
+fi
 exit "$fail"

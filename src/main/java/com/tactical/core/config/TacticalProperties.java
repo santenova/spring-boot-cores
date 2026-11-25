@@ -10,21 +10,26 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties(prefix = "tactical")
 public record TacticalProperties(Ollama ollama, Elastic elastic, Search search, Rag rag, Personas personas,
-                                 Ingest ingest) {
+                                 Ingest ingest, S3 s3) {
 
+    /** The model host: OpenAI-compatible base URL, bearer token, both model names and timeouts. */
     public record Ollama(String baseUrl, String apiKey, String chatModel, String embeddingModel,
                          Duration connectTimeout, Duration readTimeout) {
     }
 
+    /** Which endpoint below is used, and the prefix every core index is named with. */
     public record Elastic(String active, String indexPrefix, List<Endpoint> endpoints) {
     }
 
+    /** One cluster: a label to select it by, its URL and its optional basic auth credentials. */
     public record Endpoint(String label, String url, String username, String password) {
     }
 
+    /** Retrieval tuning: the default and maximum k, the wide net and the fusion constant. */
     public record Search(int defaultTopK, int maxTopK, int wideNetLimit, int rrfK, int numCandidatesFactor) {
     }
 
+    /** Synthesis tuning: how many sources, how many characters of each, how many sentences. */
     public record Rag(int sourceLimit, int maxCharsPerSource, int maxSentences) {
     }
 
@@ -32,10 +37,23 @@ public record TacticalProperties(Ollama ollama, Elastic elastic, Search search, 
     public record Personas(String sampleFile, boolean autoImport, String defaultPersona) {
     }
 
-    /** auto carries the scheduled re-ingestion switch, its target core and its topics. */
-    public record Ingest(Auto auto) {
+    /** auto carries the scheduled re-ingestion switch, batchSize the records per bulk request. */
+    public record Ingest(Auto auto, int batchSize) {
 
+        /** The timer: on or off, the core it rebuilds, whether it embeds, and its topics. */
         public record Auto(boolean enabled, String coreName, boolean embed, List<String> queries) {
+        }
+    }
+
+    /**
+     * Multi-tenant S3 imports: the profile a request lands on when it names none, how many
+     * objects one call may take, and the profiles themselves - one per tenant and bucket.
+     */
+    public record S3(String defaultProfile, int maxObjects, List<Profile> profiles) {
+
+        /** One tenant's bucket: the micro id its indices are named with, and how to read it. */
+        public record Profile(String id, String tenant, String endpoint, String region, String accessKey,
+                              String secretKey, String bucket, String prefix, boolean pathStyle) {
         }
     }
 }

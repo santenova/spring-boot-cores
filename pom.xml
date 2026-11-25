@@ -51,7 +51,7 @@
   <build>
     <!-- sample-data sits at the project root, next to the pom, so it has to be declared as a
          resource directory: only then does it land in the jar and resolve as
-         classpath:sample-data/personas.json. src/main/resources is listed as well, because
+         classpath:sample-data/personas-export.json. src/main/resources is listed as well, because
          declaring any resource overrides the default. -->
     <resources>
       <resource>

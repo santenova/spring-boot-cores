@@ -3,7 +3,7 @@
 # the ids a chat body can name are visible straight away.
 #
 #   scripts/import-personas.sh                                  # the shipped sample
-#   scripts/import-personas.sh sample-data/personas.json
+#   scripts/import-personas.sh sample-data/personas-export.json
 #   scripts/import-personas.sh ~/personas.json http://host:8080
 #   PERSONA_BASE_URL=http://host:8080 scripts/import-personas.sh
 #
@@ -13,7 +13,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FILE="${1:-classpath:sample-data/personas.json}"
+FILE="${1:-classpath:sample-data/personas-export.json}"
 BASE="${2:-${PERSONA_BASE_URL:-http://localhost:8080}}"
 BASE="${BASE%/}"
 

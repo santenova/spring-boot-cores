@@ -5,6 +5,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -21,6 +22,15 @@ public class ErrorHandler {
         body.put("error", error.getMessage());
         body.put("status", error.getStatus());
         return ResponseEntity.status(error.getStatus()).body(body);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    /** A wrong verb is answered as 405 with the verbs the path does take, not as a 500. */
+    public ResponseEntity<Map<String, Object>> handleVerb(HttpRequestMethodNotSupportedException error) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", error.getMessage());
+        body.put("status", 405);
+        return ResponseEntity.status(405).body(body);
     }
 
     @ExceptionHandler(Exception.class)

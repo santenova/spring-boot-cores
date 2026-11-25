@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The verification logic of verify.sh as plain curl pipelines: every endpoint called in the
-# order it should answer, each response printed as it arrives.
+# order it should answer, each response printed as it arrives, with the HTTP status above it -
+# which is how a 202 job submit, a 400 refusal or a 404 is told apart from a 200.
 #
 #   scripts/test.sh                                  # http://localhost:8080, core "verify"
 #   scripts/test.sh http://host:8080 mycore
 #   TEST_QUERY="ocean" scripts/test.sh
+#   TEST_TIMEOUT=300 scripts/test.sh                 # per-request limit, in seconds
 #
 # verify.sh counts these calls and prints PASS or FAIL; this script is the pipeline itself, so
 # a step can be read on its own, piped into jq, or copied out as a single curl command.
@@ -14,11 +16,15 @@ BASE="${1:-http://localhost:8080}"
 CORE="${2:-verify}"
 QUERY="${TEST_QUERY:-ocean}"
 BASE="${BASE%/}"
+TIMEOUT="${TEST_TIMEOUT:-180}"
 CORE_INDEX="knowledge_core_$CORE"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 say() { printf '\n== %s ==\n' "$*"; }
+
+# Every request is bounded, so a slow or dead endpoint ends its own step instead of the run.
+curl() { command curl -sS --max-time "$TIMEOUT" "$@"; }
 
 # Pretty-prints a JSON response when jq is available, and leaves anything else untouched.
 pretty() {
@@ -33,12 +39,29 @@ pretty() {
 
 get() { # get <path>
   printf '\nGET %s\n' "$1"
-  curl -sS "$BASE$1" | pretty
+  local code
+  code=$(curl -o "$TMP/get.out" -w '%{http_code}' "$BASE$1")
+  printf 'HTTP %s\n' "$code"
+  pretty < "$TMP/get.out"
 }
 
 post() { # post <path> <json>
   printf '\nPOST %s %s\n' "$1" "$2"
   curl -sS -X POST "$BASE$1" -H 'Content-Type: application/json' -d "$2" | pretty
+}
+
+post_status() { # post_status <path> <json> - prints the status line too, then keeps the body
+  printf '\nPOST %s %s\n' "$1" "$2"
+  local code
+  code=$(curl -sS -o "$TMP/body.json" -w '%{http_code}' -X POST "$BASE$1" \
+    -H 'Content-Type: application/json' -d "$2")
+  printf 'HTTP %s\n' "$code"
+  pretty < "$TMP/body.json"
+}
+
+del() { # del <path>
+  printf '\nDELETE %s\n' "$1"
+  curl -sS -X DELETE "$BASE$1" | pretty
 }
 
 stream() { # stream <path> <json>
@@ -51,16 +74,34 @@ say "1  Installation - the service and both dependencies"
 get /api/health
 get /api/models
 
-say "2  Personas - import the shipped sample, then read the registry"
-post /api/personas/import '{"path":"classpath:sample-data/personas.json"}'
+say "2  Personas - import the export, define one inline, read and remove it"
+post /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'
 get /api/personas
-get /api/personas/sentinel
+get /api/personas/magician
+post /api/personas '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+get /api/personas/reviewer
+del /api/personas/reviewer
 
 say "3  Chat - one complete answer, then a streamed one, each with and without a persona"
 post /api/chat '{"prompt":"Reply with the single word: ready"}'
-post /api/chat '{"prompt":"Reply with the single word: ready","persona":"sentinel"}'
+post /api/chat '{"prompt":"Reply with the single word: ready","persona":"magician"}'
 stream /api/chat/stream '{"prompt":"Say hello in one short sentence."}'
-stream /api/chat/stream '{"prompt":"Say hello in one short sentence.","persona":"oracle"}'
+stream /api/chat/stream '{"prompt":"Say hello in one short sentence.","persona":"angel"}'
+
+say "3b Text transforms - correction, translation, improvement and variation"
+get /api/text/modes
+post /api/text/transform '{"text":"their going too the market tommorow","mode":"correct"}'
+post /api/text/transform '{"text":"The report is ready.","mode":"translate","target":"German"}'
+post /api/text/transform '{"text":"The report is ready.","mode":"variation","count":3,"tone":"formal"}'
+
+say "3c Prompt enhancement - one rough prompt rewritten"
+get /api/prompt/styles
+post /api/prompt/enhance '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+post_status /api/prompt/enhance '{"prompt":""}'
+
+say "3d Persona routing - which imported persona should answer this prompt"
+post /api/personas/route '{"prompt":"what are the risks of shipping on friday?"}'
+post_status /api/personas/route '{"prompt":""}'
 
 say "4  Cores - the list the UI shows"
 get /api/cores
@@ -93,19 +134,48 @@ else
   printf '  SKIP - no jq or python3 to lift the hits array out of the search response\n'
 fi
 
-say "8  Automation, export and reporting"
-printf '\nPOST /api/ingest/jobs\n'
-curl -sS -X POST "$BASE/api/ingest/jobs" -H 'Content-Type: application/json' \
-  -d "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}" | pretty
-printf '\nGET /api/ingest/jobs\n'
-curl -sS "$BASE/api/ingest/jobs" | pretty
-printf '\nGET /api/reports/overview\n'
-curl -sS "$BASE/api/reports/overview" | pretty
-printf '\nPOST /api/rag/chat\n'
-curl -sS -X POST "$BASE/api/rag/chat" -H 'Content-Type: application/json' \
-  -d "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"]}" | pretty
-printf '\nGET /api/export/cores/%s?limit=5\n' "$CORE"
-curl -sS "$BASE/api/export/cores/$CORE?limit=5" | head -5
+say "8  Ingest job - submitted as 202, listed, read by id, then cancelled"
+post_status /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
+get /api/ingest/jobs
+JOB=$(grep -o '"id":"[^"]*"' "$TMP/body.json" | head -1 | cut -d'"' -f4)
+if [ -n "$JOB" ]; then
+  get "/api/ingest/jobs/$JOB"
+  del "/api/ingest/jobs/$JOB"
+else
+  printf '  SKIP - no job id in the submit response\n'
+fi
 
-say "9  Cleanup - not run, it would drop the documents"
+say "9  Export and reporting - both formats, then the overview"
+get "/api/export/cores/$CORE?format=ndjson&limit=5"
+printf '\nGET /api/export/cores/%s?format=csv&limit=5\n' "$CORE"
+curl -sS "$BASE/api/export/cores/$CORE?format=csv&limit=5" | head -5
+get /api/reports/overview
+
+say "10 File ingest - the dry run, then the array elements themselves"
+printf '{"meta":{"source":"test"},"records":[{"sku":"A-1","title":"First","price":9.5},{"sku":"A-2","title":"Second","price":12}]}' > "$TMP/records.json"
+
+printf '\nPOST /api/ingest/file?dryRun=true&array=records&idField=sku (multipart)\n'
+curl -X POST "$BASE/api/ingest/file?dryRun=true&array=records&idField=sku" \
+  -F "file=@$TMP/records.json" | pretty
+
+printf '\nPOST /api/ingest/file?index=test_upload&array=records&idField=sku (multipart)\n'
+curl -X POST "$BASE/api/ingest/file?index=test_upload&array=records&idField=sku" \
+  -F "file=@$TMP/records.json" | pretty
+
+get "/api/ingest/imports?limit=5"
+
+say "11 Pipelines - list, components, one definition, create, add a component, run, delete"
+get /api/pipeline
+get /api/pipeline/components
+get /api/pipeline/hybrid-cited-answer
+post /api/pipeline '{"name":"Test pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":3}]}'
+post /api/pipeline/test-pipeline/steps '{"component":"llm.brief"}'
+post /api/pipeline/test-pipeline/run "{\"query\":\"$QUERY\"}"
+del /api/pipeline/test-pipeline
+
+say "12 RAG chat - search, resolve and answer in one call, as a persona"
+post /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"],\"persona\":\"magician\"}"
+
+say "13 Cleanup - not run, it would drop the documents"
 printf '  curl -X DELETE %s/api/cores/%s\n' "$BASE" "$CORE_INDEX"
+printf '  curl -X DELETE %s/knowledge_file_test_upload\n' "$BASE"

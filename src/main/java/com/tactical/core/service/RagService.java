@@ -25,6 +25,7 @@ public class RagService {
     /** A source needs more tags than this: a thinly tagged hit was matched on too little. */
     private static final int MIN_TAGS = 3;
 
+    /** One original document resolved for synthesis: the text that was read and where it came from. */
     private record Resolved(String text, String from) {
     }
 

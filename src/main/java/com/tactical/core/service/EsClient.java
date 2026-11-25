@@ -23,7 +23,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class EsClient {
 
+    /** One cluster answer: the HTTP status and the parsed body, whatever the status was. */
     public record EsResponse(int status, JsonNode body) {
+
+        /** True for any 2xx, the only answer the callers treat as a success. */
         public boolean ok() {
             return status >= 200 && status < 300;
         }

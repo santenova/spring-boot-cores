@@ -17,12 +17,15 @@ import org.springframework.stereotype.Service;
 @Service
 public class IndexService {
 
+    /** The vector field a core carries: its Elasticsearch type and its width in numbers. */
     public record VectorField(String type, Integer dims) {
     }
 
+    /** One mapping form to try, under the label the log and the response report it with. */
     public record Variant(String label, Map<String, Object> mapping) {
     }
 
+    /** The outcome of ensuring a core: whether it worked, which form stuck, why not, and the width. */
     public record EnsureResult(boolean ok, String mode, String error, Integer dims) {
     }
 

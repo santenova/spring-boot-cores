@@ -29,6 +29,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class OllamaClient {
 
+    /** One streamed completion: the whole text it produced and the token count it reported. */
     public record ChatStream(String text, int tokens) {
     }
 

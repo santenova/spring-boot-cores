@@ -8,6 +8,11 @@ spring:
     # A model stream can run for minutes; the servlet async timeout must not cut it
     async:
       request-timeout: 10m
+  servlet:
+    multipart:
+      # POST /api/ingest/file takes the file itself, so the default 1MB limit is far too low
+      max-file-size: 1000MB
+      max-request-size: 1000MB
 
 tactical:
   ollama:
@@ -36,12 +41,15 @@ tactical:
   personas:
     # Imported at startup, so a persona can be named in a chat body straight away. The shipped
     # sample lives at the project root and the pom adds that directory to the classpath.
-    sample-file: ${PERSONA_SAMPLE_FILE:classpath:sample-data/personas.json}
+    sample-file: ${PERSONA_SAMPLE_FILE:classpath:sample-data/personas-export.json}
     auto-import: ${PERSONA_AUTO_IMPORT:true}
     # Fallback for a chat body that names no persona. Empty means every turn is plain.
     default-persona: ${PERSONA_DEFAULT:}
 
   ingest:
+    # Records per bulk request on a file import. 10000 keeps a large file to a handful of
+    # requests without building the whole payload up front.
+    batch-size: ${INGEST_BATCH_SIZE:10000}
     auto:
       # Re-ingestion on a timer. Off by default: the service ingests when it is asked to.
       enabled: ${INGEST_AUTO_ENABLED:false}
@@ -51,6 +59,26 @@ tactical:
       embed: ${INGEST_AUTO_EMBED:true}
       # One entry per topic; add as many as the scheduled core should cover
       queries: []
+
+  s3:
+    # Which profile a request lands on when it names none. The first profile is the fallback.
+    default-profile: ${S3_DEFAULT_PROFILE:default}
+    # Ceiling on the objects one call imports, whatever limit the request asks for
+    max-objects: ${S3_MAX_OBJECTS:100}
+    # One entry per tenant and bucket. The tenant micro id is part of every index this endpoint
+    # writes - knowledge_s3_<tenant>_<name> - so tenants never share an index. Any S3-compatible
+    # host works: MinIO, Ceph, Wasabi, or AWS itself. The credentials below are MinIO's own
+    # development defaults; point them at your own host and bucket.
+    profiles:
+      - id: default
+        tenant: ${S3_TENANT:default}
+        endpoint: ${S3_ENDPOINT:http://localhost:9000}
+        region: ${S3_REGION:us-east-1}
+        access-key: ${S3_ACCESS_KEY:minioadmin}
+        secret-key: ${S3_SECRET_KEY:minioadmin}
+        bucket: ${S3_BUCKET:documents}
+        prefix: ${S3_PREFIX:}
+        path-style: ${S3_PATH_STYLE:true}
 
   search:
     default-top-k: 10

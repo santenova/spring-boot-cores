@@ -31,19 +31,23 @@ import org.springframework.stereotype.Service;
 @Service
 public class PersonaService {
 
-    /** Shipped with the project, so the import can be exercised before a real export exists. */
-    public static final String SAMPLE_FILE = "classpath:sample-data/personas.json";
+    /** The shipped export: 415 personas, so a chat turn can name one on the very first run. */
+    public static final String SAMPLE_FILE = "classpath:sample-data/personas-export.json";
 
     private static final Logger log = LoggerFactory.getLogger(PersonaService.class);
 
     private final ObjectMapper mapper;
     private final TacticalProperties props;
+    /** The registry itself, keyed by slug id and kept in import order for stable listings. */
     private final Map<String, Persona> personas = new LinkedHashMap<>();
+    /** Mirrors every persona into the persona index, with a vector from its areas and tags. */
+    private final PersonaIndexer indexer;
 
-    /** Wires the JSON mapper and the persona settings the startup import reads. */
-    public PersonaService(ObjectMapper mapper, TacticalProperties props) {
+    /** Wires the JSON mapper, the persona settings and the persona index. */
+    public PersonaService(ObjectMapper mapper, TacticalProperties props, PersonaIndexer indexer) {
         this.mapper = mapper;
         this.props = props;
+        this.indexer = indexer;
     }
 
     /**
@@ -118,6 +122,7 @@ public class PersonaService {
                 request.tone(), request.category(), request.icon(), request.expertiseAreas(),
                 request.tags(), "inline");
         personas.put(persona.id(), persona);
+        indexer.index(List.of(persona));
         return persona;
     }
 
@@ -125,6 +130,7 @@ public class PersonaService {
     public synchronized String delete(String key) {
         Persona persona = require(key);
         personas.remove(persona.id());
+        indexer.remove(persona.id());
         return persona.id();
     }
 
@@ -132,7 +138,9 @@ public class PersonaService {
      * Imports every persona in a JSON file: the shipped sample when no path is given, otherwise
      * a classpath: or filesystem path. A plain array of personas, a single persona and an
      * Elasticsearch export (each persona wrapped in _source) all read the same way. Importing
-     * the same file twice updates the entries in place instead of duplicating them.
+     * the same file twice updates the entries in place instead of duplicating them. Every
+     * imported persona is also written to the persona index, with a dense vector built from its
+     * expertise areas and tags.
      */
     public synchronized PersonaImportResult importFile(String source) {
         String location = source == null || source.isBlank() ? SAMPLE_FILE : source.trim();
@@ -144,6 +152,7 @@ public class PersonaService {
             nodes.add(root);
         }
         List<String> lines = new ArrayList<>();
+        List<Persona> imported = new ArrayList<>();
         int created = 0;
         int skipped = 0;
         for (JsonNode node : nodes) {
@@ -159,10 +168,15 @@ public class PersonaService {
                     value(body, "instructions"), value(body, "tone"), value(body, "category"),
                     value(body, "icon"), values(body, "expertise_areas"), values(body, "tags"), location);
             personas.put(persona.id(), persona);
+            imported.add(persona);
             created++;
             lines.add(persona.id() + " (" + persona.name() + ")");
         }
         lines.add(0, "source: " + location);
+        String indexed = indexer.index(imported);
+        if (!indexed.isBlank()) {
+            lines.add(indexed);
+        }
         return new PersonaImportResult(location, nodes.size(), created, skipped, lines);
     }
 
@@ -179,18 +193,18 @@ public class PersonaService {
     }
 
     /**
-     * The system message a persona contributes. It leads the message list, so every later turn
-     * is read in its voice: who it is, what it was told to do, how it should sound, and what it
-     * knows most about.
+     * The system message a persona contributes: its instructions element, sent exactly as it was
+     * imported. A persona that carries no instructions is described from its other fields
+     * instead, so every imported persona still leads a turn with a system message.
      */
     private static String directive(String name, String description, String instructions,
                                     String tone, List<String> expertise) {
+        if (!text(instructions).isEmpty()) {
+            return text(instructions);
+        }
         StringBuilder prompt = new StringBuilder("You are ").append(name).append('.');
         if (!text(description).isEmpty()) {
             prompt.append(' ').append(text(description));
-        }
-        if (!text(instructions).isEmpty()) {
-            prompt.append("\n\nINSTRUCTIONS: ").append(text(instructions));
         }
         if (!text(tone).isEmpty()) {
             prompt.append("\n\nTONE: ").append(text(tone));

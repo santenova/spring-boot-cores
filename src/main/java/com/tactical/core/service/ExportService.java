@@ -85,6 +85,7 @@ public class ExportService {
         return json.path("hits").path("hits");
     }
 
+    /** One string-array node joined into a single searchable line. */
     private String joinArray(JsonNode array) {
         List<String> parts = new ArrayList<>();
         for (JsonNode entry : array) {
