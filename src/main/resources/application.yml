@@ -82,7 +82,7 @@ tactical:
 
   search:
     default-top-k: 10
-    max-top-k: 100
+    max-top-k: 200
     wide-net-limit: 10000
     rrf-k: 60
     num-candidates-factor: 15

@@ -60,7 +60,9 @@ Four steps from a cold machine to a searched, cited answer:
     ollama pull llama3
     ollama pull nomic-embed-text
 
+    mkdir -p ./es-data
     docker run --rm -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+      -v "$PWD/es-data:/usr/share/elasticsearch/data" \
       docker.elastic.co/elasticsearch/elasticsearch:8.15.0 &
 
     # 2  build and run
@@ -97,10 +99,13 @@ default is the placeholder value "ollama". Any OpenAI-compatible key works the s
 
 Elasticsearch, if you do not already run one:
 
+    mkdir -p ./es-data
     docker run --rm -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+      -v "$PWD/es-data:/usr/share/elasticsearch/data" \
       docker.elastic.co/elasticsearch/elasticsearch:8.15.0
 
-A single-node cluster with security off is the development setup the defaults expect. For a
+A single-node cluster with security off is the development setup the defaults expect. The
+./es-data directory holds the indices, so the mount keeps them across container restarts. For a
 secured cluster, set ES_USERNAME and ES_PASSWORD.
 
 ## Build and run
@@ -136,7 +141,7 @@ src/main/resources/application.yml:
 | tactical.elastic.endpoints[0].password | ES_PASSWORD | (blank) | basic auth for that cluster |
 | tactical.elastic.endpoints[1].url | ES_URL_2 | http://localhost:9201 | second cluster |
 | tactical.search.default-top-k | - | 10 | hits per search when k is not sent |
-| tactical.search.max-top-k | - | 100 | hard ceiling on k |
+| tactical.search.max-top-k | - | 200 | hard ceiling on k |
 | tactical.search.wide-net-limit | - | 10000 | documents pulled per ingest query |
 | tactical.search.rrf-k | - | 60 | fusion constant |
 | tactical.rag.source-limit | - | 50 | sources handed to the model |
