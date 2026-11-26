@@ -1,11 +1,14 @@
 package com.tactical.core.service;
 
 import com.tactical.core.api.ApiException;
+import com.tactical.core.api.Dtos.PromptRequest;
+import com.tactical.core.api.Dtos.PromptResult;
 import com.tactical.core.api.Dtos.RagRequest;
 import com.tactical.core.api.Dtos.RagResult;
 import com.tactical.core.api.Dtos.SearchHit;
 import com.tactical.core.api.Dtos.SearchRequest;
 import com.tactical.core.api.Dtos.SearchResult;
+import com.tactical.core.api.Dtos.SolutionArea;
 import com.tactical.core.api.Dtos.TagCount;
 import com.tactical.core.config.TacticalProperties;
 import java.time.Instant;
@@ -20,7 +23,8 @@ import org.springframework.stereotype.Service;
  * Runs a pipeline: every step in order, each one reading what the step before it produced, and
  * one result JSON at the end carrying every step's output, its time and the result of the last
  * one. A step that fails stops the run with the reason it failed, which is more useful than a
- * result assembled from half a pipeline.
+ * result assembled from half a pipeline. A step is a search, a tag count, a cited answer, a
+ * prompt enhancement, an expertise rank or one model pass.
  */
 @Service
 public class PipelineRunner {
@@ -32,21 +36,27 @@ public class PipelineRunner {
         String hitsText = "";
         String tagsText = "";
         String text = "";
+        String enhanced = "";
+        String persona = "";
     }
 
     private final SearchService search;
     private final RagService rag;
     private final OllamaClient ollama;
     private final PersonaService personas;
+    private final PromptEnhanceService prompts;
+    private final ExpertiseRanker ranker;
     private final TacticalProperties props;
 
     /** Wires retrieval, synthesis, the model client, the persona registry and the tuning values. */
     public PipelineRunner(SearchService search, RagService rag, OllamaClient ollama, PersonaService personas,
-                          TacticalProperties props) {
+                          PromptEnhanceService prompts, ExpertiseRanker ranker, TacticalProperties props) {
         this.search = search;
         this.rag = rag;
         this.ollama = ollama;
         this.personas = personas;
+        this.prompts = prompts;
+        this.ranker = ranker;
         this.props = props;
     }
 
@@ -158,10 +168,39 @@ public class PipelineRunner {
                 state.text = result.answer();
                 return result;
             }
+            case "enhance": {
+                PromptResult result = prompts.enhance(new PromptRequest(query, text(step.get("style")),
+                        text(step.get("audience")), model.isBlank() ? null : model));
+                state.enhanced = result.prompt();
+                state.text = result.prompt();
+                return result;
+            }
+            case "expertise": {
+                Integer wanted = number(step.get("top"));
+                ExpertiseRanker.Rank result = ranker.rank(query, wanted == null ? 5 : wanted,
+                        model.isBlank() ? null : model);
+                state.persona = result.personas().isEmpty() ? "" : result.personas().get(0).persona();
+                StringBuilder lines = new StringBuilder();
+                for (SolutionArea area : result.areas()) {
+                    lines.append(area.area()).append(" (").append(area.score()).append(')');
+                    if (!area.why().isBlank()) {
+                        lines.append(" - ").append(area.why());
+                    }
+                    lines.append('\n');
+                }
+                state.text = lines.toString().trim();
+                return result;
+            }
             case "llm": {
+                // persona auto (or {{persona}}) speaks as the top-ranked persona of the expertise
+                // step before it, which is how a solution is written in the voice that fits it
+                String voice = persona;
+                if (voice.isBlank() || "auto".equalsIgnoreCase(voice) || "{{persona}}".equals(voice)) {
+                    voice = state.persona;
+                }
                 List<Map<String, String>> messages = new ArrayList<>();
-                if (!persona.isBlank()) {
-                    messages.add(Map.of("role", "system", "content", personas.require(persona).systemPrompt()));
+                if (!voice.isBlank()) {
+                    messages.add(Map.of("role", "system", "content", personas.require(voice).systemPrompt()));
                 }
                 messages.add(Map.of("role", "user", "content", render(text(step.get("prompt")), query, state)));
                 String answer = ollama.chat(messages,
@@ -182,6 +221,7 @@ public class PipelineRunner {
         }
         return template
                 .replace("{{query}}", query)
+                .replace("{{enhanced}}", state.enhanced.isBlank() ? query : state.enhanced)
                 .replace("{{hits}}", state.hitsText)
                 .replace("{{tags}}", state.tagsText)
                 .replace("{{input}}", state.text);
@@ -220,6 +260,12 @@ public class PipelineRunner {
         }
         if (output instanceof RagResult result) {
             return result.sources().size() + " sources, " + result.answer().length() + " characters";
+        }
+        if (output instanceof PromptResult result) {
+            return "enhanced prompt, " + result.prompt().length() + " characters";
+        }
+        if (output instanceof ExpertiseRanker.Rank rank) {
+            return rank.areas().size() + " areas, " + rank.personas().size() + " personas";
         }
         if (output instanceof List<?> items) {
             return items.size() + " rows";

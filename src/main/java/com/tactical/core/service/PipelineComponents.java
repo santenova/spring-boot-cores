@@ -17,6 +17,12 @@ public final class PipelineComponents {
     private PipelineComponents() {
     }
 
+    /** The prompt the solution step writes from: the sharpened task, then the ranked areas. */
+    private static final String SOLUTION_PROMPT = "You solve tasks. The task, sharpened for you:\n\n"
+            + "{{enhanced}}\n\nThe expertise areas that decide it, best first:\n\n{{input}}\n\n"
+            + "Write the solution: what to do, in the order to do it, what to watch out for, "
+            + "and how to tell it worked.";
+
     /** Every component, in the order a builder should offer them. */
     public static List<Map<String, Object>> all() {
         List<Map<String, Object>> out = new ArrayList<>();
@@ -52,6 +58,24 @@ public final class PipelineComponents {
                         "Read the hits below and answer with a JSON object of one key, keywords: "
                                 + "an array of five objects, each with a term and a why.\n"
                                 + "QUESTION: {{query}}\nHITS:\n{{hits}}")))));
+        out.add(component("solution.task", "Task to solution",
+                "The whole route of POST /api/solution: sharpen the task, rank the expertise it needs, then write the solution",
+                "POST", "/api/solution", List.of("task", "style", "top", "model"),
+                steps(step("enhance", Map.of("style", "balanced")),
+                        step("expertise", Map.of("top", 5)),
+                        step("llm", Map.of("persona", "auto", "prompt", SOLUTION_PROMPT)))));
+        out.add(component("solution.enhance", "Sharpen the task",
+                "One completion that rewrites the task into a brief and keeps its facts",
+                "POST", "/api/prompt/enhance", List.of("prompt", "style", "audience", "model"),
+                steps(step("enhance", Map.of("style", "balanced")))));
+        out.add(component("solution.expertise", "Rank expertise areas",
+                "The expertise areas of the persona registry the task needs, best first, each with the personas that cover it",
+                "POST", "/api/solution", List.of("top", "model"),
+                steps(step("expertise", Map.of("top", 5)))));
+        out.add(component("solution.answer", "Solution in the fitting voice",
+                "One completion that writes the solution as the top-ranked persona of the expertise step before it",
+                "POST", "/api/chat", List.of("prompt", "persona", "model"),
+                steps(step("llm", Map.of("persona", "auto", "prompt", SOLUTION_PROMPT)))));
         return out;
     }
 

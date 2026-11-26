@@ -103,6 +103,10 @@ say "3d Persona routing - which imported persona should answer this prompt"
 post /api/personas/route '{"prompt":"what are the risks of shipping on friday?"}'
 post_status /api/personas/route '{"prompt":""}'
 
+say "3e Solution - the task sharpened, its expertise areas ranked, then the solution"
+post /api/solution '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+post_status /api/solution '{"task":""}'
+
 say "4  Cores - the list the UI shows"
 get /api/cores
 

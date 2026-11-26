@@ -1,7 +1,9 @@
 package com.tactical.core.api;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import java.util.Map;
 
 /** Every request and response body the API speaks, in one place. */
 public final class Dtos {
@@ -168,5 +170,25 @@ public final class Dtos {
     public record RouteResult(String prompt, String persona, String name, String reason,
                               List<RouteCandidate> alternatives, String answer, String model,
                               long timeMs) {
+    }
+
+    /** One task to solve: the task itself, the style of its enhancement, the area cap and the model. */
+    public record SolutionRequest(String task, String style, Integer top, String model) {
+    }
+
+    /** One ranked expertise area: its name, the score it was given, the personas that cover it and why. */
+    public record SolutionArea(String area, int score, List<String> personas, String why) {
+    }
+
+    /**
+     * A task solved as one pipeline: the task, its enhancement, the expertise areas ranked against
+     * it, the personas behind them, the solution itself, and the trace of the run that produced it
+     * (every step with its own output and time).
+     */
+    public record SolutionResult(String task, String enhanced, String style,
+                                 @JsonProperty("expertise_areas") List<SolutionArea> expertiseAreas,
+                                 List<RouteCandidate> personas, String persona, String solution,
+                                 String model, long tookMs, List<Map<String, Object>> steps,
+                                 Map<String, Object> trace) {
     }
 }

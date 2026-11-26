@@ -215,10 +215,11 @@ takes the service down. Each entry carries its own optional basic auth credentia
                     IngestJobService, IngestAutomation, ExportService, ReportService,
                     InsightService, SampleService, FileRecords, FileMapping, FileIngestService,
                     TextTransformService, PromptEnhanceService, PersonaRouter,
-                    PipelineService, PipelineRunner, PipelineComponents, PipelineSamples
-        web/        Chat, Persona, PersonaRoute, Search, Core, Rag, RagChat, Ingest, IngestJobs,
-                    Export, Report, System, Insight, Sample, File, Text, Prompt, Pipeline,
-                    Help controllers
+                    ExpertiseRanker, SolutionService, PipelineService, PipelineRunner,
+                    PipelineComponents, PipelineSamples
+        web/        Chat, Persona, PersonaRoute, Solution, Search, Core, Rag, RagChat, Ingest,
+                    IngestJobs, Export, Report, System, Insight, Sample, File, Text, Prompt,
+                    Pipeline, Help controllers
 
 ## Verify the installation
 
@@ -395,6 +396,7 @@ script; the last line, which deletes the core, is marked destructive.
 | POST | /api/personas/import | optional path (classpath: or absolute) | total, created, skipped, log, and every persona written to knowledge_personas with a vector from its expertise areas and tags |
 | DELETE | /api/personas/{id} | - | the id that was removed |
 | POST | /api/personas/route | prompt, optional model | the persona id that should answer, chosen by vector similarity to the persona index, why, the two runners-up, the answer itself, model, timeMs |
+| POST | /api/solution | task, optional style, top and model | the task, its enhancement, expertise_areas ranked across the registry, the personas behind them, the solution, and every step of the run with its own time |
 | POST | /api/chat | prompt or messages, optional model, optional persona | answer, model, persona, timeMs |
 | POST | /api/chat/stream | prompt or messages, optional persona | SSE frames: delta, then done with tokens and persona |
 | POST | /api/text/transform | text, mode (correct, translate, improve, variation), optional target, tone, count, model | the transformed text, alternatives, notes, model, timeMs |
@@ -497,6 +499,37 @@ answer is the prompt run as that persona, so one call routes and answers; it is 
 nothing in the registry can be matched at all. A blank prompt is refused with 400, and an empty registry with
 409 naming the import endpoint: both are better than a route that quietly answers in a default
 voice.
+
+### Solve a task
+
+One call takes a task all the way to a solution, as a pipeline of three steps: the task is
+sharpened by the same enhancement /api/prompt/enhance runs, the sharpened task is matched against
+every expertise area the persona registry carries, and the solution is written in the voice of
+the persona whose expertise decided it. The answer carries both forms: the structured fields (the
+task, its enhancement, expertise_areas, the personas behind them and the solution) and the trace
+of the run, every step with its own output and time.
+
+    curl -s -X POST http://localhost:8080/api/solution \
+      -H "Content-Type: application/json" \
+      -d '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+
+| Body field | Default | What it does |
+| --- | --- | --- |
+| task | required | the task to solve; a blank one is refused with 400 |
+| style | balanced | the enhancement style: balanced, concise, detailed, technical or creative |
+| top | 5 | how many expertise areas to rank, capped at 20 |
+| model | the configured chat model | the model every step of the run uses |
+
+expertise_areas come back best first, each with the score the model gave it, the personas that
+cover it and a one-line why. When the model answers in prose instead of JSON, the words the task
+shares with each area decide the order, so a local model still returns a usable ranking. The
+personas behind the areas are scored by the areas they cover and the three best are returned;
+the solution step carries persona "auto", which the runner resolves to the top-ranked persona of
+the expertise step, so the answer is written in the voice that fits the task.
+
+The route is the same document shape a stored pipeline has, and its three steps are published by
+/api/pipeline/components as solution.enhance, solution.expertise and solution.answer, so the same
+route can be rebuilt and run through /api/pipeline step for step.
 
 ## Sample data
 

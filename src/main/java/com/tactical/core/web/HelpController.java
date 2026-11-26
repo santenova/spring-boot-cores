@@ -44,7 +44,7 @@ public class HelpController {
                 #   bash <(curl -s {base}/api/help)
                 #
                 #   1 installation         7 insight              13 prompt enhancement
-                #   2 personas             8 RAG synthesis        14 persona routing
+                #   2 personas             8 RAG synthesis        14 routing and solution
                 #   3 chat                 9 ingest jobs          15 pipelines: all sixteen, one run each
                 #   4 cores               10 export and report    16 url ingest
                 #   5 ingest              11 one RAG turn         17 s3 ingest
@@ -127,8 +127,10 @@ public class HelpController {
                 curl -s {base}/api/prompt/styles
                 curl -s -X POST {base}/api/prompt/enhance -H 'Content-Type: application/json' -d '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
 
-                # 14 persona routing - the persona id that should answer, and the answer it gave
+                # 14 persona routing and solution - the persona that should answer, then a task
+                #    sharpened, matched to its expertise areas and solved in that persona's voice
                 curl -s -X POST {base}/api/personas/route -H 'Content-Type: application/json' -d '{"prompt":"what are the risks of shipping on friday?"}'
+                curl -s -X POST {base}/api/solution -H 'Content-Type: application/json' -d '{"task":"{query}","style":"balanced","top":5}'
 
                 # 15 pipelines - the stored definitions and the step catalog, then one run of each of
                 # the sixteen seeded pipelines, then the lifecycle: create, add a component, run, delete

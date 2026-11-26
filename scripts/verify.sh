@@ -230,6 +230,26 @@ else
   sed -n '1,6p' "$TMP/route-refused.out" 2>/dev/null | sed 's/^/          /'
 fi
 
+say "3e Solution - the task sharpened, its expertise areas ranked, then the solution"
+post solution /api/solution '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+expect solution-enhanced "$TMP/solution.out" '"enhanced"' "the task came back sharpened"
+expect solution-areas "$TMP/solution.out" '"expertise_areas"' "the expertise areas are ranked in the answer"
+expect solution-personas "$TMP/solution.out" '"personas"' "the personas behind the areas are in the answer"
+expect solution-answer "$TMP/solution.out" '"solution":"' "the solution itself is in the answer"
+expect solution-trace "$TMP/solution.out" '"steps"' "the pipeline trace comes back with it"
+# a blank task is refused rather than sent to the model
+code=$(curl -sS -o "$TMP/solution-refused.out" -w '%{http_code}' -X POST "$BASE/api/solution" \
+  -H 'Content-Type: application/json' -d '{"task":""}')
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "solution-refused" "a blank task is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED solution-refused"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "solution-refused" "expected 400 for a blank task" "$code"
+  sed -n '1,6p' "$TMP/solution-refused.out" 2>/dev/null | sed 's/^/          /'
+fi
+
 say "4  Cores - the list the UI shows"
 get cores /api/cores
 
