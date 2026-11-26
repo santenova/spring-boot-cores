@@ -5,7 +5,7 @@
 #
 #   scripts/test.sh                                  # http://localhost:8080, core "verify"
 #   scripts/test.sh http://host:8080 mycore
-#   TEST_QUERY="ocean" scripts/test.sh
+#   TEST_QUERY="cleaning oceans from plastic pollution" scripts/test.sh
 #   TEST_TIMEOUT=300 scripts/test.sh                 # per-request limit, in seconds
 #
 # verify.sh counts these calls and prints PASS or FAIL; this script is the pipeline itself, so
@@ -14,7 +14,7 @@ set -u
 
 BASE="${1:-http://localhost:8080}"
 CORE="${2:-verify}"
-QUERY="${TEST_QUERY:-ocean}"
+QUERY="${TEST_QUERY:-cleaning oceans from plastic pollution}"
 BASE="${BASE%/}"
 TIMEOUT="${TEST_TIMEOUT:-180}"
 CORE_INDEX="knowledge_core_$CORE"

@@ -158,7 +158,7 @@ src/main/resources/application.yml:
 | tactical.ingest.auto.embed | INGEST_AUTO_EMBED | true | embed the documents a timed run indexes |
 | tactical.ingest.auto.queries | - | (empty) | topics that core is built from |
 | server.port | SERVER_PORT | 8080 | HTTP port |
-| spring.servlet.multipart.max-file-size | - | 1000MB | largest file POST /api/ingest/file takes |
+| spring.servlet.multipart.max-file-size | - | 2GB | largest file POST /api/ingest/file takes (max-request-size matches) |
 | tactical.s3.default-profile | S3_DEFAULT_PROFILE | default | the profile a request lands on when it names none |
 | tactical.s3.max-objects | S3_MAX_OBJECTS | 100 | ceiling on the objects one S3 call imports |
 | tactical.s3.profiles[0].id | - | default | the profile name a request selects |
@@ -226,7 +226,7 @@ One script runs every pipeline below in order and prints PASS or FAIL with the H
 
     scripts/verify.sh                                  # http://localhost:8080, core "verify"
     scripts/verify.sh http://host:8080 mycore
-    VERIFY_QUERY="ocean" scripts/verify.sh
+    VERIFY_QUERY="cleaning oceans from plastic pollution" scripts/verify.sh
     VERIFY_TIMEOUT=300 scripts/verify.sh               # per-request limit, 180s by default
 
 It stops at once when the service does not answer at all, bounds every request, lists every
@@ -250,7 +250,7 @@ response as it arrives with its HTTP status, so one step can be read on its own 
 
     scripts/test.sh                                    # http://localhost:8080, core "verify"
     scripts/test.sh http://host:8080 mycore
-    TEST_QUERY="ocean" scripts/test.sh
+    TEST_QUERY="cleaning oceans from plastic pollution" scripts/test.sh
     TEST_TIMEOUT=300 scripts/test.sh                   # per-request limit, 180s by default
 
 ### The same pipelines by hand
@@ -315,7 +315,7 @@ In the order they should pass:
 
     # 7  ingest a core: expand, wide net, tag, embed, bulk index
     curl -s -X POST http://localhost:8080/api/ingest -H "Content-Type: application/json" \
-      -d '{"queries":["ocean"],"coreName":"verify","embed":true}'
+      -d '{"queries":["cleaning oceans from plastic pollution"],"coreName":"verify","embed":true}'
 
     # 8  the core exists, and its vector field is readable
     curl -s http://localhost:8080/api/cores/verify/mapping
@@ -324,38 +324,38 @@ In the order they should pass:
 
     # 9  BM25, kNN and hybrid - one body, three modes
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"query":"ocean","mode":"text","k":5}'
+      -d '{"query":"cleaning oceans from plastic pollution","mode":"text","k":5}'
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"query":"ocean","mode":"knn","k":5}'
+      -d '{"query":"cleaning oceans from plastic pollution","mode":"knn","k":5}'
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"query":"ocean","mode":"hybrid","k":5}'
+      -d '{"query":"cleaning oceans from plastic pollution","mode":"hybrid","k":5}'
 
     # 10 tag scoped kNN, then the tag counts behind the navigation
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"tags":["ocean"],"cores":["knowledge_core_verify"]}'
+      -d '{"tags":["cleaning oceans from plastic pollution"],"cores":["knowledge_core_verify"]}'
     curl -s -X POST http://localhost:8080/api/search/tags -H "Content-Type: application/json" \
       -d '{"cores":["knowledge_core_verify"]}'
 
     # 11 what the hits say in plain prose, and the keywords they never carried
     curl -s -X POST http://localhost:8080/api/search/summary -H "Content-Type: application/json" \
-      -d '{"query":"ocean","hits":[]}'
+      -d '{"query":"cleaning oceans from plastic pollution","hits":[]}'
     curl -s -X POST http://localhost:8080/api/search/keywords -H "Content-Type: application/json" \
-      -d '{"query":"ocean","hits":[]}'
+      -d '{"query":"cleaning oceans from plastic pollution","hits":[]}'
 
     # 12 RAG - paste the hits array of the hybrid response into the body
     curl -s -X POST http://localhost:8080/api/rag/synthesize -H "Content-Type: application/json" \
-      -d '{"query":"ocean","hits":[]}'
+      -d '{"query":"cleaning oceans from plastic pollution","hits":[]}'
 
     # 13 the same ingest as a background job: submit, list, read by id, cancel
     curl -s -X POST http://localhost:8080/api/ingest/jobs -H "Content-Type: application/json" \
-      -d '{"queries":["ocean"],"coreName":"verify","embed":true}'
+      -d '{"queries":["cleaning oceans from plastic pollution"],"coreName":"verify","embed":true}'
     curl -s http://localhost:8080/api/ingest/jobs
     curl -s http://localhost:8080/api/ingest/jobs/{id}
     curl -s -X DELETE http://localhost:8080/api/ingest/jobs/{id}
 
     # 14 the whole RAG turn in one call, answered as a persona
     curl -s -X POST http://localhost:8080/api/rag/chat -H "Content-Type: application/json" \
-      -d '{"query":"ocean","mode":"hybrid","k":5,"persona":"magician"}'
+      -d '{"query":"cleaning oceans from plastic pollution","mode":"hybrid","k":5,"persona":"magician"}'
 
     # 15 both export formats, then the installation's own report
     curl -s "http://localhost:8080/api/export/cores/verify?format=ndjson&limit=5"
@@ -371,8 +371,9 @@ either a delta or a final done event carrying the token count and the persona.
 
 ### Every endpoint as a copy-paste sheet
 
-The service prints the whole scripted sequence itself, one complete curl command per line,
-already addressed to the host you ask it from:
+The service prints the whole scripted sequence itself: eighteen numbered blocks, one complete
+curl command per line, already addressed to the host you ask it from. Block 15 runs all sixteen
+seeded pipelines, one command each.
 
     curl -s http://localhost:8080/api/help
     curl -s "http://localhost:8080/api/help?core=news&query=risk"     # your own core and topic
@@ -530,7 +531,7 @@ quote-1 to quote-n), so a second run updates in place instead of duplicating:
       -H "Content-Type: application/json" \
       -d '{"path":"classpath:sample-data/personas-export.json"}'
 
-The default QUERY in scripts/verify.sh is "ocean", which the sample set covers, so the pipelines
+The default QUERY in scripts/verify.sh is "cleaning oceans from plastic pollution", which the sample set covers, so the pipelines
 after the import have documents to find. Ingestion reads every index except the app's own, so a
 sample index left in place keeps feeding the cores; point your own indices at real content and
 leave these out when you move past the samples.
@@ -960,6 +961,113 @@ steps produced: {{query}} is the query the run was called with, {{hits}} the hit
 as numbered lines, {{tags}} the last tag counts as tag (count), and {{input}} the text of the last
 step.
 
+### One run of each of the sixteen
+
+Every seeded pipeline, with the question its run answers:
+
+| # | id | What one run answers |
+| --- | --- | --- |
+| 1 | hybrid-cited-answer | hybrid search, then a cited answer: the shortest useful run |
+| 2 | bm25-brief | keyword search, then a written brief over the six hits |
+| 3 | semantic-keywords | vector search, then five terms to try next, as JSON |
+| 4 | tag-drilldown | the query used as a tag path, then a cited answer from inside it |
+| 5 | tag-landscape | tag counts and hits, then the themes and the gap they leave |
+| 6 | full-spectrum | BM25 then hybrid, then one cited answer over both |
+| 7 | tags-only | tag counts alone: no search, no model call, the cheapest smoke test |
+| 8 | retrieval-only | BM25 and kNN side by side, no completion |
+| 9 | wide-cited-answer | a 25 hit hybrid net, answered from the twelve best sources |
+| 10 | single-hit-brief | one kNN hit, three sentences: the smallest model call worth making |
+| 11 | tag-scoped-answer | tag counts, tag scoped kNN, then a cited answer |
+| 12 | comparison-table | where the sources agree and differ, as a JSON table |
+| 13 | evidence-json | each claim with the hit number it came from, as JSON |
+| 14 | executive-summary | three sentences of findings, then one next action |
+| 15 | question-set | five questions these sources can already answer, as JSON |
+| 16 | full-audit | BM25, kNN, hybrid and a cited answer in one four step run |
+
+The run body is the query alone; model and persona are optional, and a step that carries its own
+wins over the one the run was given. The same sixteen commands are block 15 of /api/help, so a
+sheet taken from the service always matches this list:
+
+    # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
+    curl -s -X POST http://localhost:8080/api/pipeline/hybrid-cited-answer/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # bm25-brief - keyword search, then a written brief over the six hits
+    curl -s -X POST http://localhost:8080/api/pipeline/bm25-brief/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # semantic-keywords - vector search, then five terms to try next, as JSON
+    curl -s -X POST http://localhost:8080/api/pipeline/semantic-keywords/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # tag-drilldown - the query used as a tag path, then a cited answer from inside it
+    curl -s -X POST http://localhost:8080/api/pipeline/tag-drilldown/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # tag-landscape - tag counts and hits, then the themes and the gap they leave
+    curl -s -X POST http://localhost:8080/api/pipeline/tag-landscape/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # full-spectrum - BM25 then hybrid, then one cited answer over both
+    curl -s -X POST http://localhost:8080/api/pipeline/full-spectrum/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # tags-only - tag counts alone: no search, no model call, the cheapest smoke test
+    curl -s -X POST http://localhost:8080/api/pipeline/tags-only/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # retrieval-only - BM25 and kNN side by side, no completion
+    curl -s -X POST http://localhost:8080/api/pipeline/retrieval-only/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # wide-cited-answer - a 25 hit hybrid net, answered from the twelve best sources
+    curl -s -X POST http://localhost:8080/api/pipeline/wide-cited-answer/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # single-hit-brief - one kNN hit, three sentences: the smallest model call worth making
+    curl -s -X POST http://localhost:8080/api/pipeline/single-hit-brief/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # tag-scoped-answer - tag counts, tag scoped kNN, then a cited answer
+    curl -s -X POST http://localhost:8080/api/pipeline/tag-scoped-answer/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # comparison-table - where the sources agree and differ, as a JSON table
+    curl -s -X POST http://localhost:8080/api/pipeline/comparison-table/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # evidence-json - each claim with the hit number it came from, as JSON
+    curl -s -X POST http://localhost:8080/api/pipeline/evidence-json/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # executive-summary - three sentences of findings, then one next action
+    curl -s -X POST http://localhost:8080/api/pipeline/executive-summary/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # question-set - five questions these sources can already answer, as JSON
+    curl -s -X POST http://localhost:8080/api/pipeline/question-set/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+    
+    # full-audit - BM25, kNN, hybrid and a cited answer in one four step run
+    curl -s -X POST http://localhost:8080/api/pipeline/full-audit/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"cleaning oceans from plastic pollution"}'
+
 ### The endpoints
 
 | Method | Path | Body | Returns |
@@ -986,7 +1094,7 @@ step.
     curl -s -X POST http://localhost:8080/api/pipeline -H "Content-Type: application/json" \
       -d '{"name":"My pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":5}]}'
     curl -s -X POST http://localhost:8080/api/pipeline/my-pipeline/run \
-      -H "Content-Type: application/json" -d '{"query":"ocean"}'
+      -H "Content-Type: application/json" -d '{"query":"cleaning oceans from plastic pollution"}'
 
     # add a component by its key: the steps it carries are appended, ids assigned
     curl -s -X POST http://localhost:8080/api/pipeline/my-pipeline/steps \
@@ -1009,7 +1117,7 @@ step.
       "ok": true,
       "id": "hybrid-cited-answer",
       "name": "Hybrid search, cited answer",
-      "query": "ocean",
+      "query": "cleaning oceans from plastic pollution",
       "tookMs": 4210,
       "steps": [
         {"step": "s1", "type": "search", "ok": true, "ms": 180, "summary": "8 hits of 8",
@@ -1032,7 +1140,7 @@ answers 202 with a job id, and the job reports queued, running, then done or fai
 counts and the log lines it produced.
 
     curl -s -X POST http://localhost:8080/api/ingest/jobs -H "Content-Type: application/json" \
-      -d '{"queries":["ocean"],"coreName":"verify","embed":true}'
+      -d '{"queries":["cleaning oceans from plastic pollution"],"coreName":"verify","embed":true}'
     curl -s http://localhost:8080/api/ingest/jobs
     curl -s http://localhost:8080/api/ingest/jobs/{id}
     curl -s -X DELETE http://localhost:8080/api/ingest/jobs/{id}
@@ -1046,7 +1154,7 @@ One call can also carry the whole RAG turn - search, resolve the originals, answ
 citations - and the installation reports itself in one response:
 
     curl -s -X POST http://localhost:8080/api/rag/chat -H "Content-Type: application/json" \
-      -d '{"query":"ocean","mode":"hybrid","k":5,"persona":"magician"}'
+      -d '{"query":"cleaning oceans from plastic pollution","mode":"hybrid","k":5,"persona":"magician"}'
 
     curl -s http://localhost:8080/api/reports/overview
 

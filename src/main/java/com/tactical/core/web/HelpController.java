@@ -8,20 +8,23 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 /**
- * Prints every call the scripts make as one copy-paste curl sheet. The host is read from the
- * request, so a sheet taken from a remote instance addresses that instance, and the core and
- * query names can be overridden, so the same sheet describes your own core.
+ * Prints every call the scripts make as one copy-paste curl sheet: eighteen numbered blocks, in
+ * the order scripts/verify.sh and scripts/test.sh run them, so the sheet is also a runnable
+ * shell script. The host is read from the request, so a sheet taken from a remote instance
+ * addresses that instance, and the core and the query can be overridden, so the same sheet
+ * describes your own core and your own topic.
  */
 @RestController
 public class HelpController {
 
     /**
      * GET /api/help - the whole scripted sequence, one complete command per line. Copy a line,
-     * copy a block, or copy the sheet as a whole: it is a runnable shell script as it stands.
+     * copy a block, or run the sheet as a whole:
+     * bash <(curl -s http://localhost:8080/api/help)
      */
     @GetMapping(value = "/api/help", produces = MediaType.TEXT_PLAIN_VALUE)
     public String help(@RequestParam(defaultValue = "verify") String core,
-                       @RequestParam(defaultValue = "ocean") String query,
+                       @RequestParam(defaultValue = "cleaning oceans from plastic pollution") String query,
                        HttpServletRequest request) {
         String base = ServletUriComponentsBuilder.fromRequestUri(request)
                 .replacePath(null)
@@ -30,19 +33,33 @@ public class HelpController {
                 .toUriString();
         String coreIndex = "knowledge_core_" + core;
         String sheet = """
-                # tactical-core - every endpoint the scripts call, as one copy-paste curl command each
+                # tactical-core - every call the scripts make, as one copy-paste curl command each
                 #
                 # base   {base}
                 # core   {core}   (index {coreIndex})
                 # query  {query}
                 #
-                # Every command is complete on its own line: copy one line, paste it, run it. The
-                # order is the order scripts/verify.sh and scripts/test.sh use, so the whole sheet
-                # also runs top to bottom as a shell script. {id} is the job id printed by the
-                # submit above it. The RAG block lifts the hits array with jq; without jq, paste
-                # the hits into the body by hand. Only the last line is destructive.
+                # Eighteen numbered blocks, in the order scripts/verify.sh and scripts/test.sh run
+                # them, so the sheet also runs top to bottom as a script:
+                #   bash <(curl -s {base}/api/help)
+                #
+                #   1 installation         7 insight              13 prompt enhancement
+                #   2 personas             8 RAG synthesis        14 persona routing
+                #   3 chat                 9 ingest jobs          15 pipelines: all sixteen, one run each
+                #   4 cores               10 export and report    16 url ingest
+                #   5 ingest              11 one RAG turn         17 s3 ingest
+                #   6 search              12 text transforms      18 cleanup (destructive)
+                #
+                # Every line is complete on its own: copy one line, paste it, run it. {id} is the
+                # job id printed by the submit above it. The RAG block lifts the hits array with
+                # jq; without jq, paste the hits into the body by hand. Only block 18 destroys
+                # anything a block before it produced.
+                #
+                # What success looks like: health names both dependencies true, the persona
+                # registry lists the import, every search block answers hits, each pipeline run
+                # answers one result per step with ok true, and the overview counts the core.
 
-                # 1  installation - the service and both dependencies
+                # 1  installation - the service up, then the models the host actually serves
                 curl -s {base}/api/health
                 curl -s {base}/api/models
 
@@ -113,11 +130,42 @@ public class HelpController {
                 # 14 persona routing - the persona id that should answer, and the answer it gave
                 curl -s -X POST {base}/api/personas/route -H 'Content-Type: application/json' -d '{"prompt":"what are the risks of shipping on friday?"}'
 
-                # 15 pipelines - the seeded definitions, the components, one run, then create, add, run, delete
+                # 15 pipelines - the stored definitions and the step catalog, then one run of each of
+                # the sixteen seeded pipelines, then the lifecycle: create, add a component, run, delete
                 curl -s {base}/api/pipeline
                 curl -s {base}/api/pipeline/components
-                curl -s {base}/api/pipeline/hybrid-cited-answer
+                # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
                 curl -s -X POST {base}/api/pipeline/hybrid-cited-answer/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # bm25-brief - keyword search, then a written brief over the six hits
+                curl -s -X POST {base}/api/pipeline/bm25-brief/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # semantic-keywords - vector search, then five terms to try next, as JSON
+                curl -s -X POST {base}/api/pipeline/semantic-keywords/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # tag-drilldown - the query used as a tag path, then a cited answer from inside it
+                curl -s -X POST {base}/api/pipeline/tag-drilldown/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # tag-landscape - tag counts and hits, then the themes and the gap they leave
+                curl -s -X POST {base}/api/pipeline/tag-landscape/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # full-spectrum - BM25 then hybrid, then one cited answer over both
+                curl -s -X POST {base}/api/pipeline/full-spectrum/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # tags-only - tag counts alone: no search, no model call, the cheapest smoke test
+                curl -s -X POST {base}/api/pipeline/tags-only/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # retrieval-only - BM25 and kNN side by side, no completion
+                curl -s -X POST {base}/api/pipeline/retrieval-only/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # wide-cited-answer - a 25 hit hybrid net, answered from the twelve best sources
+                curl -s -X POST {base}/api/pipeline/wide-cited-answer/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # single-hit-brief - one kNN hit, three sentences: the smallest model call worth making
+                curl -s -X POST {base}/api/pipeline/single-hit-brief/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # tag-scoped-answer - tag counts, tag scoped kNN, then a cited answer
+                curl -s -X POST {base}/api/pipeline/tag-scoped-answer/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # comparison-table - where the sources agree and differ, as a JSON table
+                curl -s -X POST {base}/api/pipeline/comparison-table/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # evidence-json - each claim with the hit number it came from, as JSON
+                curl -s -X POST {base}/api/pipeline/evidence-json/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # executive-summary - three sentences of findings, then one next action
+                curl -s -X POST {base}/api/pipeline/executive-summary/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # question-set - five questions these sources can already answer, as JSON
+                curl -s -X POST {base}/api/pipeline/question-set/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # full-audit - BM25, kNN, hybrid and a cited answer in one four step run
+                curl -s -X POST {base}/api/pipeline/full-audit/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 curl -s -X POST {base}/api/pipeline -H 'Content-Type: application/json' -d '{"name":"Help pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":5}]}'
                 curl -s -X POST {base}/api/pipeline/help-pipeline/steps -H 'Content-Type: application/json' -d '{"component":"llm.brief"}'
                 curl -s -X POST {base}/api/pipeline/help-pipeline/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
@@ -132,7 +180,7 @@ public class HelpController {
                 curl -s {base}/api/ingest/s3/profiles
                 curl -sN -X POST "{base}/api/ingest/s3?prefix=exports/"
                 curl -s -X POST "{base}/api/ingest/s3?stream=false&keys=exports/orders.json&idField=id"
-                curl -s -X POST "{base}/api/ingest/s3/profiles" -H 'Content-Type: application/json' -d '{"id":"acme","tenant":"acme","endpoint":"http://localhost:9000","region":"us-east-1","bucket":"acme-docs","accessKey":"minioadmin","secretKey":"minioadmin","pathStyle":true}'
+                curl -s -X POST {base}/api/ingest/s3/profiles -H 'Content-Type: application/json' -d '{"id":"acme","tenant":"acme","endpoint":"http://localhost:9000","region":"us-east-1","bucket":"acme-docs","accessKey":"minioadmin","secretKey":"minioadmin","pathStyle":true}'
                 curl -s -X POST "{base}/api/ingest/s3?stream=false&profile=acme&limit=5"
                 curl -s -X DELETE "{base}/api/ingest/s3/profiles/acme"
 

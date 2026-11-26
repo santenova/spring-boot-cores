@@ -10,9 +10,10 @@ spring:
       request-timeout: 10m
   servlet:
     multipart:
-      # POST /api/ingest/file takes the file itself, so the default 1MB limit is far too low
-      max-file-size: 1000MB
-      max-request-size: 1000MB
+      # POST /api/ingest/file takes the file itself, so the default 1MB limit is far too low:
+      # a 2GB file is accepted, and the batch size keeps the heap flat while it is written
+      max-file-size: 2GB
+      max-request-size: 2GB
 
 tactical:
   ollama:
