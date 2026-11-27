@@ -1,0 +1,1911 @@
+{
+  "info": {
+    "_postman_id": "a1c4f0b2-7d51-4f3e-9a1e-6b8c2d4f7a10",
+    "name": "tactical-core",
+    "description": "Every endpoint of the tactical-core service, grouped the way the guide and /api/help group them.\n\nRun the service first (java -jar target/tactical-core-0.1.0.jar), then send 1 Installation > Health.\nThe values a run needs are collection variables: baseUrl, core, query, persona and the rest.\nPersonas > Import the shipped export and Personas > Define Marine Biologist make the persona\nevery later request names. Ingestion > Core from topics builds the core the search, RAG, export\nand pipeline calls read, and the pipeline requests need the seeded samples the service writes at\nstartup. A destructive request is marked in its description: deleting the core, a persona, a\nconversation, a pipeline or an S3 profile.\n\nThe hosted provider token is the openaiKey variable and is never stored in this file: set\nOPENAI_PROJECT_API_KEY in Dashboard > Secrets, paste it into openaiKey, then activate the\nendpoint. Left empty, ollama answers and the openai entry carries no token.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "description": "the service"
+    },
+    {
+      "key": "core",
+      "value": "verify",
+      "description": "the knowledge core the ingest and core calls build and read"
+    },
+    {
+      "key": "coreIndex",
+      "value": "knowledge_core_verify",
+      "description": "that core as an index name"
+    },
+    {
+      "key": "query",
+      "value": "microplastics in marine food webs and marine conservation",
+      "description": "the topic every search, ingest and pipeline run uses"
+    },
+    {
+      "key": "persona",
+      "value": "marine-biologist",
+      "description": "the persona a chat turn is answered in"
+    },
+    {
+      "key": "llmEndpoint",
+      "value": "openai",
+      "description": "the endpoint /api/llm/endpoints defines and activates"
+    },
+    {
+      "key": "openaiKey",
+      "value": "",
+      "description": "the hosted token, kept in Dashboard > Secrets as OPENAI_PROJECT_API_KEY; left empty ollama answers"
+    },
+    {
+      "key": "conversationId",
+      "value": "",
+      "description": "the id a create conversation request fills in from the conversation it just created"
+    },
+    {
+      "key": "jobId",
+      "value": "",
+      "description": "the ingest job id the submit request prints"
+    },
+    {
+      "key": "pipelineId",
+      "value": "hybrid-cited-answer",
+      "description": "a seeded pipeline"
+    },
+    {
+      "key": "remoteUrl",
+      "value": "https://example.com/data.json",
+      "description": "the file the http import fetches"
+    },
+    {
+      "key": "s3Profile",
+      "value": "default",
+      "description": "the S3 profile a bucket import uses"
+    },
+    {
+      "key": "localFile",
+      "value": "sample-data/quotes.csv",
+      "description": "the file the multipart upload posts"
+    }
+  ],
+  "item": [
+    {
+      "name": "1 Installation",
+      "description": "Does the service answer, and does it see both dependencies?",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/health",
+            "description": "Ollama and Elasticsearch reachability, the core count and the persona count"
+          },
+          "response": []
+        },
+        {
+          "name": "Models",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/models",
+            "description": "The model ids the host serves"
+          },
+          "response": []
+        },
+        {
+          "name": "Help sheet",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/help?core={{core}}&query={{query}}",
+            "description": "The whole scripted sequence as copy-paste curl commands, addressed to the host it was asked from"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 LLM endpoints",
+      "description": "Every OpenAI-compatible host the service can talk to, one entry each and exactly one active. A provider is switched while the service runs, with no restart.",
+      "item": [
+        {
+          "name": "List endpoints",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/llm/endpoints",
+            "description": "The active id and every endpoint with its base URL, both model names and whether a token is set"
+          },
+          "response": []
+        },
+        {
+          "name": "Token usage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/llm/usage?limit=20",
+            "description": "Every model call the API made with its user prompt and its input and output tokens, the totals over all of them, the per-model breakdown and the newest calls"
+          },
+          "response": []
+        },
+        {
+          "name": "Define OpenAI",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/llm/endpoints",
+            "description": "Define or replace one host; the id comes from the body or the label, slugged. The token is the openaiKey variable, which is empty until you paste it",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"openai\",\n  \"label\": \"OpenAI\",\n  \"baseUrl\": \"https://api.openai.com/v1\",\n  \"apiKey\": \"{{openaiKey}}\",\n  \"chatModel\": \"gpt-4o-mini\",\n  \"embeddingModel\": \"text-embedding-3-small\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Activate an endpoint",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/llm/endpoints/{{llmEndpoint}}/activate",
+            "description": "Every model call - chat, embeddings, expansion and synthesis - goes to this host from now on"
+          },
+          "response": []
+        },
+        {
+          "name": "Back to ollama",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/llm/endpoints/ollama/activate",
+            "description": "The local host answers again"
+          },
+          "response": []
+        },
+        {
+          "name": "Embedding benchmark",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/llm/embeddings/benchmark",
+            "description": "Every embedding model of the index embedded on one probe and timed: the fastest first, with its width in dimensions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"runs\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Benchmark and activate the fastest",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/llm/embeddings/benchmark",
+            "description": "Times each model three times and makes the endpoint of the fastest one active",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"microplastics in marine food webs\",\n  \"runs\": 3,\n  \"activate\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "One model name on every host",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/llm/embeddings/benchmark",
+            "description": "Compares the same two model names across every host of the index",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"models\": [\n    \"nomic-embed-text\",\n    \"text-embedding-3-small\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove an endpoint",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/llm/endpoints/{{llmEndpoint}}",
+            "description": "Removes one entry and reports the new active id; the last entry cannot go"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 Personas",
+      "description": "A persona is a named directive that leads the message list of a turn; its instructions element is the system message. The registry starts from sample-data/personas-export.json.",
+      "item": [
+        {
+          "name": "Import the shipped export",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/personas/import",
+            "description": "415 personas, each mirrored into knowledge_personas with a vector from its expertise areas and tags",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"path\": \"classpath:sample-data/personas-export.json\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List personas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/personas",
+            "description": "Every imported persona with the directive a chat turn sends"
+          },
+          "response": []
+        },
+        {
+          "name": "Read one persona",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/personas/{{persona}}",
+            "description": "One persona by id or name, 404 when unknown"
+          },
+          "response": []
+        },
+        {
+          "name": "Define Marine Biologist",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/personas",
+            "description": "The persona every chat, conversation and RAG call below names; the id is the slug of the name",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Marine Biologist\",\n  \"instructions\": \"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.\",\n  \"tone\": \"Precise\",\n  \"category\": \"science\",\n  \"expertise_areas\": [\n    \"Marine Biology\",\n    \"Marine ecosystems and their conservation\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Route a prompt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/personas/route",
+            "description": "The persona id that should answer, chosen by vector similarity, why, the two runners-up and the answer it gave",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"which marine species take up microplastics fastest?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete a persona",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/personas/{{persona}}",
+            "description": "Removes the persona from the registry and from the persona index"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4 Chat",
+      "description": "One prompt in, one answer out, complete or streamed, optionally framed by a persona.",
+      "item": [
+        {
+          "name": "Complete answer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat",
+            "description": "Answer, model, persona and timeMs",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"Name one species that ingests microplastics, in one word.\",\n  \"persona\": \"{{persona}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Streamed answer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/stream",
+            "description": "SSE frames: a delta per chunk, then done with the token count and the persona",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"Summarise in one sentence how microplastics enter the marine food web.\",\n  \"persona\": \"{{persona}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5 Conversations",
+      "description": "A conversation is a stored list of turns in the OpenAI shape, kept in knowledge_conversations. A body that ends on a user message is answered, and the answer is appended as the last turn.",
+      "item": [
+        {
+          "name": "Create a conversation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/conversation",
+            "description": "Routed: the last message picks the voice, and the answer comes back as the last turn. Its id is kept in conversationId for the read, append and delete requests",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"metadata\": {\n    \"topic\": \"microplastics\"\n  },\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"which species take up microplastics fastest?\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const created = pm.response.json();",
+                  "if (created && created.id) { pm.collectionVariables.set('conversationId', created.id); }",
+                  "console.log('conversationId', pm.collectionVariables.get('conversationId'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create in a persona, four turns",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/conversation",
+            "description": "Every turn is stored in the order it was sent, and only the last user turn is answered; its id is kept in conversationId too",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"persona\": \"{{persona}}\",\n  \"metadata\": {\n    \"topic\": \"microplastics\"\n  },\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"Which species are most exposed to microplastics in the North Sea?\"\n    },\n    {\n      \"role\": \"assistant\",\n      \"content\": \"Filter feeders take particles up directly: mussels, lugworms and copepods carry the highest body burdens.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"How deep does that exposure reach?\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"And what would you measure first on a survey?\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const created = pm.response.json();",
+                  "if (created && created.id) { pm.collectionVariables.set('conversationId', created.id); }",
+                  "console.log('conversationId', pm.collectionVariables.get('conversationId'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List conversations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/chat/conversation?limit=20",
+            "description": "The list envelope: object, data, first_id, last_id, has_more"
+          },
+          "response": []
+        },
+        {
+          "name": "Read a conversation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/chat/conversation/{{conversationId}}",
+            "description": "The whole thread in the order it was added; a missing id answers 404 in the OpenAI error envelope"
+          },
+          "response": []
+        },
+        {
+          "name": "Append a turn",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/conversation/{{conversationId}}",
+            "description": "The new turn alone is appended after the stored ones and answered in the voice the conversation already has",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"how deep does that exposure reach?\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Store turns, answer nothing",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/conversation",
+            "description": "What a client that only wants OpenAI-style storage sends",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reply\": false,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"noted\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete a conversation",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/chat/conversation/{{conversationId}}",
+            "description": "id, object conversation.deleted, deleted true"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6 Text transforms",
+      "description": "One endpoint, four passes: correct, translate, improve and variation.",
+      "item": [
+        {
+          "name": "Modes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/text/modes",
+            "description": "The four modes, what each does and whether it needs a target language"
+          },
+          "response": []
+        },
+        {
+          "name": "Correct",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Fixes spelling, grammar and punctuation, changing nothing else",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"their going too survey the reef tommorow\",\n  \"mode\": \"correct\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Translate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Translates into the named language; a translate with no target is refused with 400",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"The microplastic survey covers twelve beaches in the marine protected area.\",\n  \"mode\": \"translate\",\n  \"target\": \"German\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Improve",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Sharpens clarity and flow without adding facts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"We think the survey maybe shows microplastics are sort of everywhere.\",\n  \"mode\": \"improve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Variation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Rewrites the same text several ways in a given tone",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Microplastic concentrations are highest inside the marine protected area.\",\n  \"mode\": \"variation\",\n  \"count\": 3,\n  \"tone\": \"formal\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Correct, bias check",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Neutral, inclusive wording for exclusionary or outdated phrasing; each swap is listed in notes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"The survey relies on manpower to cover the reef.\",\n  \"mode\": \"correct\",\n  \"focus\": \"bias\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Correct, consistency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Aligns dates, names and terminology, flagging in notes what it cannot verify instead of inventing it",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"The survey ran in March 2024 and again in April 2025, with 12 and twelve stations.\",\n  \"mode\": \"correct\",\n  \"focus\": \"consistency\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Correct, clarity",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Rewrites the sentences that can be read more than one way so each has one clear meaning",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Samples were taken near the outflow after the tide, which was not always possible.\",\n  \"mode\": \"correct\",\n  \"focus\": \"clarity\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Translate, transcreation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Creative copy rewritten for the same emotional impact rather than translated literally",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Every beach tells the same story.\",\n  \"mode\": \"translate\",\n  \"focus\": \"transcreation\",\n  \"target\": \"German\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Improve, SEO",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Weaves the keywords into the body and the headings; keywords is required",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Our survey covers twelve beaches.\",\n  \"mode\": \"improve\",\n  \"focus\": \"seo\",\n  \"keywords\": \"microplastics, marine conservation\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Improve, expand",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Adds context, an example or a supporting detail the text implies, marking every addition in notes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"The survey found particles at every station.\",\n  \"mode\": \"improve\",\n  \"focus\": \"expand\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Variation, audience",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Complexity and framing retuned for a named reader; audience is required",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Microplastics are in every sample we took.\",\n  \"mode\": \"variation\",\n  \"focus\": \"audience\",\n  \"audience\": \"a 12 year old\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Variation, hooks",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Distinct opening lines, headlines or calls to action, each a different angle to A/B test",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Microplastics are in every sample we took.\",\n  \"mode\": \"variation\",\n  \"focus\": \"hooks\",\n  \"count\": 4\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Variation, format",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "Converts the shape: a paragraph into bullets, an email into a post; format is required",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Our survey covered twelve beaches and found microplastics at every one.\",\n  \"mode\": \"variation\",\n  \"focus\": \"format\",\n  \"format\": \"five bullet points\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Focus the mode does not carry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/text/transform",
+            "description": "400 with the list of passes that mode does carry",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Hello\",\n  \"mode\": \"correct\",\n  \"focus\": \"nonsense\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "7 Prompt enhancement",
+      "description": "One rough prompt in, one prompt a model can act on out: the role, the context, the constraints and the format, plus what was added.",
+      "item": [
+        {
+          "name": "Styles",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/prompt/styles",
+            "description": "The five rewrite styles and what each one changes"
+          },
+          "response": []
+        },
+        {
+          "name": "Enhance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/prompt/enhance",
+            "description": "The balanced style, about the length of the original",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"write about our microplastic monitoring programme\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Enhance for an audience",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/prompt/enhance",
+            "description": "A full brief for a named audience",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"write about our microplastic monitoring programme\",\n  \"style\": \"detailed\",\n  \"audience\": \"the marine conservation board\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Expand",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/prompt/expand",
+            "description": "A fragment in, a complete brief out: role, context, steps, constraints and format, with style \"expanded\"",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"prompt\": \"microplastics in the North Sea\",\n  \"audience\": \"the marine conservation board\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "8 Search",
+      "description": "One body, three retrieval modes, then the tag navigation and the two insight passes over the hits.",
+      "item": [
+        {
+          "name": "BM25",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search",
+            "description": "Full text search over the cores in scope",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"mode\": \"text\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "kNN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search",
+            "description": "Dense vector search; a core without vectors degrades and says so in scopeNote",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"mode\": \"knn\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Hybrid RRF",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search",
+            "description": "Both lists, fused by reciprocal rank - the input the RAG synthesis expects",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"mode\": \"hybrid\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Tag scoped",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search",
+            "description": "A kNN search restricted to the documents carrying a tag path",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tags\": [\n    \"{{query}}\"\n  ],\n  \"cores\": [\n    \"{{coreIndex}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Tag counts",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search/tags",
+            "description": "Tag and count pairs behind the navigation rail",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cores\": [\n    \"{{coreIndex}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Summary",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search/summary",
+            "description": "The hits grouped into themes, in plain prose; paste a hits array from a search",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Keywords",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search/keywords",
+            "description": "The keywords the findings never carried, each with a reason",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "9 RAG",
+      "description": "Hits are traced back to the documents they came from, and the answer cites its sources by number.",
+      "item": [
+        {
+          "name": "Synthesize",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/synthesize",
+            "description": "A cited answer over the hits of a search; paste a hits array into the body",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "RAG chat",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/chat",
+            "description": "Search, resolve the originals and answer with citations in one call",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"mode\": \"hybrid\",\n  \"k\": 5,\n  \"persona\": \"{{persona}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "10 Cores",
+      "description": "A core is an index of documents plus their vectors; the vector field can be repaired on an existing core.",
+      "item": [
+        {
+          "name": "List cores",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/cores",
+            "description": "Index, label, document count, vector readiness and width"
+          },
+          "response": []
+        },
+        {
+          "name": "Read a mapping",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/cores/{{core}}/mapping",
+            "description": "The dense_vector field of one core, or 404 when it has none"
+          },
+          "response": []
+        },
+        {
+          "name": "Repair a mapping",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/cores/{{core}}/mapping",
+            "description": "Adds the vector field to a core that predates embeddings"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete a core",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/cores/{{coreIndex}}",
+            "description": "Destructive: drops the index and every document in it"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "11 Ingestion",
+      "description": "A core built from topics, a file posted in, a file fetched from a url, and objects read out of an S3 bucket. Every successful ingest leaves one entry in knowledge_ingest_log.",
+      "item": [
+        {
+          "name": "Core from topics",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/ingest",
+            "description": "Expand, wide net, tag, embed, bulk index",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload a file",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/file?index={{core}}_upload",
+            "description": "The file becomes the named index; the mapping is inferred from its records",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{localFile}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload a dry run",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/file?dryRun=true",
+            "description": "Read and type the whole file, report the mapping, write nothing",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{localFile}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload, shaped",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/file?index={{core}}_shaped&include=name,title,price&idField=name&idMode=create",
+            "description": "Keep named fields, take the id from a field, reject ids that already exist",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{localFile}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload, appended",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/file?index={{core}}_upload&append=true",
+            "description": "A second file joins an index that exists: its documents stay, its mapping gains the new fields",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{localFile}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload, embedded",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/file?index={{core}}_embedded&embed=name,summary&densevector=embedded",
+            "description": "One dense vector per record, built from the named fields and stored in a field you name",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{localFile}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Import a url",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/http?url={{remoteUrl}}&stream=false",
+            "description": "The body is streamed in, then imported through the same path an upload takes; stream=false answers one JSON object"
+          },
+          "response": []
+        },
+        {
+          "name": "Ingest job submit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/ingest/jobs",
+            "description": "202 with a job id; copy it into jobId",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ingest jobs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/jobs",
+            "description": "Every job, newest first, with its counts and log lines"
+          },
+          "response": []
+        },
+        {
+          "name": "Ingest job",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/jobs/{{jobId}}",
+            "description": "One job, 404 when the id is unknown"
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel an ingest job",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/jobs/{{jobId}}",
+            "description": "Cancels the job and reports the state it ended in"
+          },
+          "response": []
+        },
+        {
+          "name": "Import ledger",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/imports?limit=10",
+            "description": "Every file import with its counts, newest first"
+          },
+          "response": []
+        },
+        {
+          "name": "Ingest log",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/log?limit=10",
+            "description": "One entry per successful ingest, with the parameters it was given and what it created"
+          },
+          "response": []
+        },
+        {
+          "name": "S3 profiles",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/s3/profiles",
+            "description": "Every tenant profile with the default one flagged; a credential is never returned"
+          },
+          "response": []
+        },
+        {
+          "name": "Define an S3 profile",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/ingest/s3/profiles",
+            "description": "A profile defined while the service runs: the tenant names every index it writes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"acme\",\n  \"tenant\": \"acme\",\n  \"endpoint\": \"http://localhost:9000\",\n  \"region\": \"us-east-1\",\n  \"accessKey\": \"minioadmin\",\n  \"secretKey\": \"minioadmin\",\n  \"bucket\": \"acme-docs\",\n  \"pathStyle\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Import from S3",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/s3?stream=false&profile={{s3Profile}}&prefix=exports/&limit=20",
+            "description": "Objects read out of the bucket, one index each, named knowledge_s3_<tenant>_<name>"
+          },
+          "response": []
+        },
+        {
+          "name": "Remove an S3 profile",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/ingest/s3/profiles/{{s3Profile}}",
+            "description": "Removes one profile; the last one stays, because a request needs a default"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "12 Pipelines",
+      "description": "A pipeline is a JSON document in knowledge_pipelines: an ordered list of searches, tag counts, cited answers and model passes. Sixteen samples are seeded.",
+      "item": [
+        {
+          "name": "List pipelines",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/pipeline",
+            "description": "Every stored pipeline, newest change first"
+          },
+          "response": []
+        },
+        {
+          "name": "Components",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/pipeline/components",
+            "description": "The components a pipeline is built from, each with the endpoint it mirrors"
+          },
+          "response": []
+        },
+        {
+          "name": "Seed the samples",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pipeline/seed",
+            "description": "Writes the sixteen sample pipelines; replace=true rewrites the ones already stored",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read a pipeline",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/pipeline/{{pipelineId}}",
+            "description": "One pipeline, the whole JSON definition"
+          },
+          "response": []
+        },
+        {
+          "name": "Create a pipeline",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pipeline",
+            "description": "The id is the slug of the name or the id sent, and the steps are validated before they are stored",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"My pipeline\",\n  \"description\": \"One hybrid search, then a brief.\",\n  \"tags\": [\n    \"custom\"\n  ],\n  \"steps\": [\n    {\n      \"id\": \"s1\",\n      \"type\": \"search\",\n      \"mode\": \"hybrid\",\n      \"k\": 5\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update a pipeline",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pipeline/{{pipelineId}}",
+            "description": "Any of name, description, tags, steps, persona or model",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Search, then a brief.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add a component",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pipeline/{{pipelineId}}/steps",
+            "description": "The steps the component carries are appended, ids assigned",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"component\": \"llm.brief\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add by endpoint",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pipeline/{{pipelineId}}/steps",
+            "description": "The same by the endpoint the component mirrors, with one parameter overridden",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"endpoint\": \"POST /api/search\",\n  \"params\": {\n    \"mode\": \"knn\",\n    \"k\": 20\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove a step",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/pipeline/{{pipelineId}}/steps/s2",
+            "description": "The pipeline without that step"
+          },
+          "response": []
+        },
+        {
+          "name": "Run a pipeline",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pipeline/{{pipelineId}}/run",
+            "description": "ok, every step with its output and ms, the result of the last step and tookMs",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete a pipeline",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/pipeline/my-pipeline",
+            "description": "Deletes a pipeline outright"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "13 Solution",
+      "description": "A task in, a solution out, as a pipeline of three steps: the task is sharpened, the expertise areas are ranked across the registry, and the answer is written in the voice that fits.",
+      "item": [
+        {
+          "name": "Solve a task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/solution",
+            "description": "The task, its enhancement, expertise_areas best first with the personas behind them, the solution, its ten point agenda and tookMs - the run trace is left out",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"task\": \"design a monitoring plan for microplastic concentrations inside a marine protected area\",\n  \"style\": \"detailed\",\n  \"top\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Blank task, refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/solution",
+            "description": "400: a blank task is never sent to the model",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"task\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "14 Samples",
+      "description": "The shipped sample data, loaded in one call each; a second run updates in place instead of duplicating.",
+      "item": [
+        {
+          "name": "Import documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/samples/import",
+            "description": "27 source documents into knowledge_source_documents",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Import quotes",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/samples/import-quotes",
+            "description": "36,937 quotes as source documents",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "15 Export and reports",
+      "description": "A core as a file, and the installation reporting itself in one response.",
+      "item": [
+        {
+          "name": "Export NDJSON",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/export/cores/{{core}}?format=ndjson&limit=100",
+            "description": "Every field, the vector left out"
+          },
+          "response": []
+        },
+        {
+          "name": "Export CSV",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/export/cores/{{core}}?format=csv&limit=100",
+            "description": "The columns a spreadsheet reads"
+          },
+          "response": []
+        },
+        {
+          "name": "Overview report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/reports/overview",
+            "description": "Cores, documents, vectors, personas and ingest totals"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
