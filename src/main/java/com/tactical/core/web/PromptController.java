@@ -39,4 +39,14 @@ public class PromptController {
     public PromptResult enhance(@RequestBody PromptRequest request) {
         return prompts.enhance(request);
     }
+
+    /**
+     * One expansion. Body: prompt (required), optional audience and model. It is the same rewrite
+     * fixed to the full brief, and the answer has the shape /api/prompt/enhance returns, with
+     * style "expanded".
+     */
+    @PostMapping("/expand")
+    public PromptResult expand(@RequestBody PromptRequest request) {
+        return prompts.expand(request);
+    }
 }

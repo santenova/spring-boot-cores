@@ -9,12 +9,21 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * fast at startup instead of quietly defaulting to zero.
  */
 @ConfigurationProperties(prefix = "tactical")
-public record TacticalProperties(Ollama ollama, Elastic elastic, Search search, Rag rag, Personas personas,
-                                 Ingest ingest, S3 s3) {
+public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search search, Rag rag,
+                                 Personas personas, Ingest ingest, S3 s3) {
 
     /** The model host: OpenAI-compatible base URL, bearer token, both model names and timeouts. */
     public record Ollama(String baseUrl, String apiKey, String chatModel, String embeddingModel,
                          Duration connectTimeout, Duration readTimeout) {
+    }
+
+    /** The LLM endpoint index: the id every model call goes to, and the hosts it can switch to. */
+    public record Llm(String active, List<LlmEndpoint> endpoints) {
+    }
+
+    /** One LLM host in that index: an id, a label, its base URL, its token and its two models. */
+    public record LlmEndpoint(String id, String label, String baseUrl, String apiKey, String chatModel,
+                              String embeddingModel) {
     }
 
     /** Which endpoint below is used, and the prefix every core index is named with. */

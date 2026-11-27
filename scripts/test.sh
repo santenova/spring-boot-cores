@@ -5,7 +5,7 @@
 #
 #   scripts/test.sh                                  # http://localhost:8080, core "verify"
 #   scripts/test.sh http://host:8080 mycore
-#   TEST_QUERY="cleaning oceans from plastic pollution" scripts/test.sh
+#   TEST_QUERY="microplastics in marine food webs and marine conservation" scripts/test.sh
 #   TEST_TIMEOUT=300 scripts/test.sh                 # per-request limit, in seconds
 #
 # verify.sh counts these calls and prints PASS or FAIL; this script is the pipeline itself, so
@@ -14,7 +14,7 @@ set -u
 
 BASE="${1:-http://localhost:8080}"
 CORE="${2:-verify}"
-QUERY="${TEST_QUERY:-cleaning oceans from plastic pollution}"
+QUERY="${TEST_QUERY:-microplastics in marine food webs and marine conservation}"
 BASE="${BASE%/}"
 TIMEOUT="${TEST_TIMEOUT:-180}"
 CORE_INDEX="knowledge_core_$CORE"
@@ -70,41 +70,48 @@ stream() { # stream <path> <json>
   printf '\n'
 }
 
-say "1  Installation - the service and both dependencies"
+say "1  Installation - the service, both dependencies, and the embedding benchmark"
 get /api/health
 get /api/models
+get "/api/llm/usage?limit=5"
+post /api/llm/embeddings/benchmark '{"runs":1}'
 
-say "2  Personas - import the export, define one inline, read and remove it"
+say "2  Personas - import the export, then define the Marine Biologist every call below names"
 post /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'
 get /api/personas
-get /api/personas/magician
-post /api/personas '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+post /api/personas '{"name":"Marine Biologist","instructions":"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.","tone":"Precise","category":"science","expertise_areas":["Marine Biology","Marine ecosystems and their conservation"]}'
+get /api/personas/marine-biologist
+post /api/personas '{"name":"Reviewer","instructions":"List the three weakest points of the microplastic monitoring plan.","tone":"Blunt"}'
 get /api/personas/reviewer
 del /api/personas/reviewer
 
 say "3  Chat - one complete answer, then a streamed one, each with and without a persona"
-post /api/chat '{"prompt":"Reply with the single word: ready"}'
-post /api/chat '{"prompt":"Reply with the single word: ready","persona":"magician"}'
-stream /api/chat/stream '{"prompt":"Say hello in one short sentence."}'
-stream /api/chat/stream '{"prompt":"Say hello in one short sentence.","persona":"angel"}'
+post /api/chat '{"prompt":"Name one species that ingests microplastics, in one word."}'
+post /api/chat '{"prompt":"Name one species that ingests microplastics, in one word.","persona":"marine-biologist"}'
+stream /api/chat/stream '{"prompt":"Summarise in one sentence how microplastics enter the marine food web."}'
+stream /api/chat/stream '{"prompt":"Summarise in one sentence how microplastics enter the marine food web.","persona":"marine-biologist"}'
 
-say "3b Text transforms - correction, translation, improvement and variation"
+say "3b Text transforms - four modes, and the named pass inside each"
 get /api/text/modes
-post /api/text/transform '{"text":"their going too the market tommorow","mode":"correct"}'
-post /api/text/transform '{"text":"The report is ready.","mode":"translate","target":"German"}'
-post /api/text/transform '{"text":"The report is ready.","mode":"variation","count":3,"tone":"formal"}'
+post /api/text/transform '{"text":"their going too survey the reef tommorow","mode":"correct"}'
+post /api/text/transform '{"text":"The microplastic survey covers twelve beaches in the marine protected area.","mode":"translate","target":"German"}'
+post /api/text/transform '{"text":"Microplastic concentrations are highest inside the marine protected area.","mode":"variation","count":3,"tone":"formal"}'
+post /api/text/transform '{"text":"The survey relies on manpower to cover the reef.","mode":"correct","focus":"bias"}'
+post /api/text/transform '{"text":"Our survey covers twelve beaches.","mode":"improve","focus":"seo","keywords":"microplastics, marine conservation"}'
+post_status /api/text/transform '{"text":"Hello","mode":"correct","focus":"nonsense"}'
 
 say "3c Prompt enhancement - one rough prompt rewritten"
 get /api/prompt/styles
-post /api/prompt/enhance '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+post /api/prompt/enhance '{"prompt":"write about our microplastic monitoring programme","style":"detailed","audience":"the marine conservation board"}'
+post /api/prompt/expand '{"prompt":"microplastics in the North Sea","audience":"the marine conservation board"}'
 post_status /api/prompt/enhance '{"prompt":""}'
 
 say "3d Persona routing - which imported persona should answer this prompt"
-post /api/personas/route '{"prompt":"what are the risks of shipping on friday?"}'
+post /api/personas/route '{"prompt":"which marine species take up microplastics fastest?"}'
 post_status /api/personas/route '{"prompt":""}'
 
 say "3e Solution - the task sharpened, its expertise areas ranked, then the solution"
-post /api/solution '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+post /api/solution '{"task":"design a monitoring plan for microplastic concentrations inside a marine protected area","style":"detailed","top":5}'
 post_status /api/solution '{"task":""}'
 
 say "4  Cores - the list the UI shows"
@@ -168,17 +175,18 @@ curl -X POST "$BASE/api/ingest/file?index=test_upload&array=records&idField=sku"
 
 get "/api/ingest/imports?limit=5"
 
-say "11 Pipelines - list, components, one definition, create, add a component, run, delete"
+say "11 Pipelines - list, components, one definition, run one, create, add a component, run, delete"
 get /api/pipeline
 get /api/pipeline/components
 get /api/pipeline/hybrid-cited-answer
+post /api/pipeline/embedding-benchmark/run "{\"query\":\"$QUERY\"}"
 post /api/pipeline '{"name":"Test pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":3}]}'
 post /api/pipeline/test-pipeline/steps '{"component":"llm.brief"}'
 post /api/pipeline/test-pipeline/run "{\"query\":\"$QUERY\"}"
 del /api/pipeline/test-pipeline
 
 say "12 RAG chat - search, resolve and answer in one call, as a persona"
-post /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"],\"persona\":\"magician\"}"
+post /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"],\"persona\":\"marine-biologist\"}"
 
 say "13 Cleanup - not run, it would drop the documents"
 printf '  curl -X DELETE %s/api/cores/%s\n' "$BASE" "$CORE_INDEX"

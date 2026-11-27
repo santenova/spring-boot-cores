@@ -21,8 +21,8 @@ public class SolutionController {
     /**
      * POST /api/solution - Body: task (required), style (balanced, concise, detailed, technical,
      * creative), top (how many areas to rank, 5 by default), optional model. The answer carries
-     * the task, its enhancement, expertise_areas, the personas behind them, the solution and
-     * every step of the run with its own time.
+     * the task, its enhancement, expertise_areas, the personas behind them, the solution and its
+     * ten point agenda - the run trace is not returned.
      */
     @PostMapping("/api/solution")
     public SolutionResult solve(@RequestBody SolutionRequest request) {

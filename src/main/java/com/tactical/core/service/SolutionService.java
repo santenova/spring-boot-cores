@@ -16,8 +16,8 @@ import org.springframework.stereotype.Service;
 /**
  * A task in, a solution out, as one pipeline: the task is sharpened, the sharpened task is
  * matched against the expertise areas of the persona registry, and the solution is written in the
- * voice of the persona whose expertise decided it. Every step is a pipeline step, so the answer
- * carries the trace of the run next to the structured fields.
+ * voice of the persona whose expertise decided it. Every step is a pipeline step; the trace is
+ * read to fill the answer, which carries only the solution and the fields around it.
  */
 @Service
 public class SolutionService {
@@ -54,7 +54,8 @@ public class SolutionService {
                 + "The expertise areas that decide it, best first:\n\n{{input}}\n\n"
                 + "Write the solution: what to do, in the order to do it, what to watch out for, "
                 + "and how to tell it worked. Be concrete, keep every number and name the task "
-                + "carries, and invent none.");
+                + "carries, and invent none. End with a line of its own reading AGENDA, then "
+                + "exactly ten numbered points, one line each, that can be worked through in order.");
         steps.add(answer);
         Map<String, Object> pipeline = new LinkedHashMap<>();
         pipeline.put("id", "solution-from-task");
@@ -68,7 +69,7 @@ public class SolutionService {
      * One solution. The style defaults to balanced and is checked against the five the prompt
      * endpoint publishes, top is capped at twenty areas, and a blank task is refused rather than
      * sent to the model. The answer holds the enhancement, the ranked areas, the personas behind
-     * them, the solution, and every step of the run with its own time.
+     * them, the solution, its agenda and how long the run took; the steps stay internal.
      */
     public SolutionResult solve(SolutionRequest request) {
         String task = request == null || request.task() == null ? "" : request.task().trim();
@@ -104,11 +105,67 @@ public class SolutionService {
                 ? value
                 : new ExpertiseRanker.Rank(List.of(), List.of());
         List<RouteCandidate> personas = rank.personas();
+        String solution = solutionStep == null ? "" : String.valueOf(solutionStep);
         return new SolutionResult(task, enhanced == null ? task : enhanced.prompt(), style,
                 rank.areas(), personas, personas.isEmpty() ? null : personas.get(0).persona(),
-                solutionStep == null ? "" : String.valueOf(solutionStep),
+                solution, agenda(solution),
                 enhanced == null ? (model.isBlank() ? null : model) : enhanced.model(),
-                millis(trace.get("tookMs")), traceSteps, trace);
+                millis(trace.get("tookMs")));
+    }
+
+    /**
+     * The ten point agenda the solution ends with: the numbered lines under its AGENDA heading, or
+     * every numbered line of the answer when the model left the heading out. Capped at ten, so the
+     * field is the agenda the prompt asked for rather than the whole answer renumbered.
+     */
+    private static List<String> agenda(String solution) {
+        List<String> underHeading = new ArrayList<>();
+        List<String> anywhere = new ArrayList<>();
+        boolean heading = false;
+        for (String raw : solution.split("\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (isHeading(line)) {
+                heading = true;
+                continue;
+            }
+            String point = point(line);
+            if (point == null) {
+                continue;
+            }
+            anywhere.add(point);
+            if (heading) {
+                underHeading.add(point);
+            }
+        }
+        List<String> points = underHeading.isEmpty() ? anywhere : underHeading;
+        return points.size() > 10 ? new ArrayList<>(points.subList(0, 10)) : points;
+    }
+
+    /** Whether a line is the agenda heading, with or without the markdown around it. */
+    private static boolean isHeading(String line) {
+        return line.replace("#", "").replace("*", "").replace(":", "").trim()
+                .equalsIgnoreCase("agenda");
+    }
+
+    /** One agenda point: the text of a numbered line, or null when the line is not one. */
+    private static String point(String line) {
+        String text = line.replace("**", "").trim();
+        int digits = 0;
+        while (digits < text.length() && digits < 2 && Character.isDigit(text.charAt(digits))) {
+            digits++;
+        }
+        if (digits == 0 || digits >= text.length()) {
+            return null;
+        }
+        char separator = text.charAt(digits);
+        if (separator != '.' && separator != ')') {
+            return null;
+        }
+        String point = text.substring(digits + 1).trim();
+        return point.isEmpty() ? null : point;
     }
 
     /** One step's output by the id it was given, or null when the run never reached it. */

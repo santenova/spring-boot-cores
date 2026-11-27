@@ -87,12 +87,9 @@ public class IngestService {
             List<Doc> found = wideNet(sourceIndices, terms, wideNet);
             int added = 0;
             for (Doc doc : found) {
-                Doc existing = collected.get(doc.key);
-                if (existing != null) {
-                    existing.tags.add(query);
+                if (collected.containsKey(doc.key)) {
                     continue;
                 }
-                doc.tags.add(query);
                 doc.tags.addAll(Keywords.top(doc.snippet, 3));
                 collected.put(doc.key, doc);
                 added++;
@@ -100,18 +97,19 @@ public class IngestService {
             log.add("[" + query + "] " + found.size() + " matched, " + added + " new");
         }
 
-        // A document carrying only the query tag has no topic of its own, so it is skipped
-        // rather than indexed as a one-tag record - unless the caller switched the skip off
+        // The tags are the document's own keywords, never the query: a document whose snippet
+        // yields none has no topic to navigate by, so it is skipped rather than indexed untagged
+        // - unless the caller switched the skip off
         boolean skipOneTag = request.skipSingleTag() == null || request.skipSingleTag();
         List<Doc> docs = new ArrayList<>();
         for (Doc doc : collected.values()) {
-            if (!skipOneTag || doc.tags.size() > 1) {
+            if (!skipOneTag || !doc.tags.isEmpty()) {
                 docs.add(doc);
             }
         }
-        int oneTag = collected.size() - docs.size();
-        if (skipOneTag && oneTag > 0) {
-            log.add("Skipped " + oneTag + " documents carrying only the query tag");
+        int untagged = collected.size() - docs.size();
+        if (skipOneTag && untagged > 0) {
+            log.add("Skipped " + untagged + " documents that yielded no tag");
         }
         int vectors = 0;
         if (withVectors) {
@@ -137,7 +135,7 @@ public class IngestService {
                 + "Format: {\"terms\": [\"term1\", \"term2\"]}";
         try {
             String raw = ollama.chat(List.of(Map.of("role", "user", "content", prompt)),
-                    props.ollama().chatModel(), true);
+                    ollama.chatModel(), true);
             Object plain = mapper.convertValue(mapper.readTree(raw), Object.class);
             List<String> cleaned = new ArrayList<>();
             for (String term : Keywords.flatten(plain, new ArrayList<>())) {

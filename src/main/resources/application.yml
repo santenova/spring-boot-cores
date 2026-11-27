@@ -25,6 +25,26 @@ tactical:
     connect-timeout: 5s
     read-timeout: 180s
 
+  llm:
+    # The endpoint every model call goes to: an id from the index below, or one added at runtime
+    # over /api/llm/endpoints. The local ollama entry is always in the index, listed here or not.
+    active: ${LLM_ACTIVE:ollama}
+    endpoints:
+      - id: ollama
+        label: Ollama (local)
+        base-url: ${OLLAMA_BASE_URL:http://localhost:11434/v1}
+        api-key: ${OLLAMA_API_KEY:ollama}
+        chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
+        embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+      - id: openai
+        label: OpenAI
+        base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+        # The token is read from the environment and never written into the project: set
+        # OPENAI_PROJECT_API_KEY in Dashboard > Secrets and export it before starting the service
+        api-key: ${OPENAI_PROJECT_API_KEY:}
+        chat-model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
+        embedding-model: ${OPENAI_EMBED_MODEL:text-embedding-3-small}
+
   elastic:
     # Which endpoint below is used. Label match is case-insensitive, first entry is the fallback.
     active: ${ES_ACTIVE:local}

@@ -24,7 +24,7 @@ public class HelpController {
      */
     @GetMapping(value = "/api/help", produces = MediaType.TEXT_PLAIN_VALUE)
     public String help(@RequestParam(defaultValue = "verify") String core,
-                       @RequestParam(defaultValue = "cleaning oceans from plastic pollution") String query,
+                       @RequestParam(defaultValue = "microplastics in marine food webs and marine conservation") String query,
                        HttpServletRequest request) {
         String base = ServletUriComponentsBuilder.fromRequestUri(request)
                 .replacePath(null)
@@ -45,7 +45,7 @@ public class HelpController {
                 #
                 #   1 installation         7 insight              13 prompt enhancement
                 #   2 personas             8 RAG synthesis        14 routing and solution
-                #   3 chat                 9 ingest jobs          15 pipelines: all sixteen, one run each
+                #   3 chat                 9 ingest jobs          15 pipelines: all seventeen, one run each
                 #   4 cores               10 export and report    16 url ingest
                 #   5 ingest              11 one RAG turn         17 s3 ingest
                 #   6 search              12 text transforms      18 cleanup (destructive)
@@ -59,23 +59,34 @@ public class HelpController {
                 # registry lists the import, every search block answers hits, each pipeline run
                 # answers one result per step with ok true, and the overview counts the core.
 
-                # 1  installation - the service up, then the models the host actually serves
+                # 1  installation - the service up, the models the host serves, and the LLM endpoint index
                 curl -s {base}/api/health
                 curl -s {base}/api/models
+                curl -s {base}/api/llm/endpoints
+                curl -s {base}/api/llm/usage
+                curl -s -X POST {base}/api/llm/endpoints/ollama/activate
+                curl -s -X POST {base}/api/llm/embeddings/benchmark -H 'Content-Type: application/json' -d '{"runs":1}'
 
-                # 2  personas - import the export, list it, read one, define one inline, remove it
+                # 2  personas - import the export, then define the Marine Biologist the blocks below
+                #    name; the id is the slug of its name, and a Reviewer is defined and removed again
                 curl -s -X POST {base}/api/personas/import -H 'Content-Type: application/json' -d '{"path":"classpath:sample-data/personas-export.json"}'
                 curl -s {base}/api/personas
-                curl -s {base}/api/personas/magician
-                curl -s -X POST {base}/api/personas -H 'Content-Type: application/json' -d '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+                curl -s -X POST {base}/api/personas -H 'Content-Type: application/json' -d '{"name":"Marine Biologist","instructions":"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.","tone":"Precise","category":"science","expertise_areas":["Marine Biology","Marine ecosystems and their conservation"]}'
+                curl -s {base}/api/personas/marine-biologist
+                curl -s -X POST {base}/api/personas -H 'Content-Type: application/json' -d '{"name":"Reviewer","instructions":"List the three weakest points of the microplastic monitoring plan.","tone":"Blunt"}'
                 curl -s {base}/api/personas/reviewer
                 curl -s -X DELETE {base}/api/personas/reviewer
 
-                # 3  chat - complete and streamed, each with and without a persona
-                curl -s -X POST {base}/api/chat -H 'Content-Type: application/json' -d '{"prompt":"Reply with the single word: ready"}'
-                curl -s -X POST {base}/api/chat -H 'Content-Type: application/json' -d '{"prompt":"Reply with the single word: ready","persona":"magician"}'
-                curl -sN -X POST {base}/api/chat/stream -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence."}'
-                curl -sN -X POST {base}/api/chat/stream -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence.","persona":"angel"}'
+                # 3  chat - complete and streamed, each with and without a persona; then a conversation
+                curl -s -X POST {base}/api/chat -H 'Content-Type: application/json' -d '{"prompt":"Name one species that ingests microplastics, in one word."}'
+                curl -s -X POST {base}/api/chat -H 'Content-Type: application/json' -d '{"prompt":"Name one species that ingests microplastics, in one word.","persona":"marine-biologist"}'
+                curl -sN -X POST {base}/api/chat/stream -H 'Content-Type: application/json' -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web."}'
+                curl -sN -X POST {base}/api/chat/stream -H 'Content-Type: application/json' -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web.","persona":"marine-biologist"}'
+                CONV=$(curl -s -X POST {base}/api/chat/conversation -H 'Content-Type: application/json' -d '{"metadata":{"topic":"{query}"},"messages":[{"role":"user","content":"{query}"}]}' | grep -o '"id":"conv_[^"]*"' | cut -d'"' -f4)
+                curl -s {base}/api/chat/conversation/$CONV
+                curl -s -X POST {base}/api/chat/conversation/$CONV -H 'Content-Type: application/json' -d '{"metadata":{"owner":"ops"}}'
+                curl -s "{base}/api/chat/conversation?limit=20"
+                curl -s -X DELETE {base}/api/chat/conversation/$CONV
 
                 # 4  cores - the list the UI shows, empty on a fresh install
                 curl -s {base}/api/cores
@@ -115,25 +126,33 @@ public class HelpController {
                 curl -s {base}/api/reports/overview
 
                 # 11 one RAG turn - search, resolve and answer in a single call, as a persona
-                curl -s -X POST {base}/api/rag/chat -H 'Content-Type: application/json' -d '{"query":"{query}","mode":"hybrid","k":5,"cores":["{coreIndex}"],"persona":"magician"}'
+                curl -s -X POST {base}/api/rag/chat -H 'Content-Type: application/json' -d '{"query":"{query}","mode":"hybrid","k":5,"cores":["{coreIndex}"],"persona":"marine-biologist"}'
 
-                # 12 text transforms - correction, translation, improvement and variation
+                # 12 text transforms - four modes, and the named pass inside each
                 curl -s {base}/api/text/modes
-                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"their going too the market tommorow","mode":"correct"}'
-                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"The report is ready.","mode":"translate","target":"German"}'
-                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"The report is ready.","mode":"variation","count":3,"tone":"formal"}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"their going too survey the reef tommorow","mode":"correct"}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"The microplastic survey covers twelve beaches in the marine protected area.","mode":"translate","target":"German"}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"Microplastic concentrations are highest inside the marine protected area.","mode":"variation","count":3,"tone":"formal"}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"The survey relies on manpower to cover the reef.","mode":"correct","focus":"bias"}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"Our survey covers twelve beaches.","mode":"improve","focus":"seo","keywords":"microplastics, marine conservation"}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"Microplastics are in every sample we took.","mode":"variation","focus":"hooks","count":4}'
 
                 # 13 prompt enhancement - one rough prompt rewritten, with what was added
                 curl -s {base}/api/prompt/styles
-                curl -s -X POST {base}/api/prompt/enhance -H 'Content-Type: application/json' -d '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+                curl -s -X POST {base}/api/prompt/enhance -H 'Content-Type: application/json' -d '{"prompt":"write about our microplastic monitoring programme","style":"detailed","audience":"the marine conservation board"}'
+                curl -s -X POST {base}/api/prompt/expand -H 'Content-Type: application/json' -d '{"prompt":"microplastics in the North Sea","audience":"the marine conservation board"}'
 
                 # 14 persona routing and solution - the persona that should answer, then a task
-                #    sharpened, matched to its expertise areas and solved in that persona's voice
-                curl -s -X POST {base}/api/personas/route -H 'Content-Type: application/json' -d '{"prompt":"what are the risks of shipping on friday?"}'
+                #    sharpened, matched to its expertise areas and solved in that persona's voice.
+                #    style is the enhancement (balanced, concise, detailed, technical, creative),
+                #    never a translation: translating a text is block 12, mode translate plus target
+                curl -s -X POST {base}/api/personas/route -H 'Content-Type: application/json' -d '{"prompt":"which marine species take up microplastics fastest?"}'
                 curl -s -X POST {base}/api/solution -H 'Content-Type: application/json' -d '{"task":"{query}","style":"balanced","top":5}'
+                curl -s -X POST {base}/api/solution -H 'Content-Type: application/json' -d '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+                curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"Our checkout conversion dropped 12% after the redesign.","mode":"translate","target":"German"}'
 
                 # 15 pipelines - the stored definitions and the step catalog, then one run of each of
-                # the sixteen seeded pipelines, then the lifecycle: create, add a component, run, delete
+                # the seventeen seeded pipelines, then the lifecycle: create, add a component, run, delete
                 curl -s {base}/api/pipeline
                 curl -s {base}/api/pipeline/components
                 # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
@@ -168,6 +187,8 @@ public class HelpController {
                 curl -s -X POST {base}/api/pipeline/question-set/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 # full-audit - BM25, kNN, hybrid and a cited answer in one four step run
                 curl -s -X POST {base}/api/pipeline/full-audit/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # embedding-benchmark - every embedding model of the LLM endpoint index timed: the fastest first
+                curl -s -X POST {base}/api/pipeline/embedding-benchmark/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 curl -s -X POST {base}/api/pipeline -H 'Content-Type: application/json' -d '{"name":"Help pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":5}]}'
                 curl -s -X POST {base}/api/pipeline/help-pipeline/steps -H 'Content-Type: application/json' -d '{"component":"llm.brief"}'
                 curl -s -X POST {base}/api/pipeline/help-pipeline/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'

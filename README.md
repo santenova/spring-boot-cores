@@ -8,7 +8,8 @@ JSON file, so one body field switches the voice of the answer.
 What it does:
 
 - **Core ingestion** - a topic is expanded by the model into 10 to 14 terms, every source index
-  is searched with a wide net, each document is tagged, embedded and bulk indexed into a
+  is searched with a wide net, each document is tagged with the keywords its own snippet
+  yields, embedded and bulk indexed into a
   knowledge core.
 - **Retrieval** - BM25 full text, dense vector kNN, and a hybrid that runs both and fuses the
   ranks with reciprocal rank fusion. Tag navigation is a kNN search restricted to the documents
@@ -42,6 +43,7 @@ only change needed to swap providers.
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Verify the installation](#verify-the-installation)
+- [Postman](#postman)
 - [Endpoints](#endpoints)
 - [Sample data](#sample-data)
 - [Personas](#personas)
@@ -134,6 +136,12 @@ src/main/resources/application.yml:
 | tactical.ollama.api-key | OLLAMA_API_KEY | ollama | Bearer token sent to the host |
 | tactical.ollama.chat-model | OLLAMA_CHAT_MODEL | llama3:latest | model for chat, expansion and synthesis |
 | tactical.ollama.embedding-model | OLLAMA_EMBED_MODEL | nomic-embed-text | model behind the vectors |
+| tactical.llm.active | LLM_ACTIVE | ollama | the endpoint every model call goes to |
+| tactical.llm.endpoints[0].id | - | ollama | the local host, always in the index |
+| tactical.llm.endpoints[0].chat-model | OLLAMA_CHAT_MODEL | llama3:latest | its chat model |
+| tactical.llm.endpoints[1].id | - | openai | a hosted provider in the same index |
+| tactical.llm.endpoints[1].api-key | OPENAI_PROJECT_API_KEY | (empty) | its bearer token, read from the environment |
+| tactical.llm.endpoints[1].chat-model | OPENAI_CHAT_MODEL | gpt-4o-mini | its chat and embedding models |
 | tactical.elastic.active | ES_ACTIVE | local | which endpoint below is used |
 | tactical.elastic.index-prefix | ES_INDEX_PREFIX | knowledge_core_ | core index naming |
 | tactical.elastic.endpoints[0].url | ES_URL | http://localhost:9200 | first cluster |
@@ -200,11 +208,13 @@ takes the service down. Each entry carries its own optional basic auth credentia
       README.md
       scripts/verify.sh               every pipeline, PASS or FAIL, exit code = failures
       scripts/test.sh                 the same calls as plain curl pipelines
+      scripts/test-pipelines.sh       the seventeen sample pipelines only, PASS or FAIL
       scripts/import-personas.sh      imports a persona file into a running service
       scripts/import-samples.sh       loads every file in sample-data into the cluster
-      sample-data/documents.ndjson    24 source documents, one per line
+      sample-data/documents.ndjson    27 source documents, one per line
       sample-data/quotes.csv          36,937 quotes with author and tags
       sample-data/personas-export.json 415 personas, imported at startup
+      postman/tactical-core.postman_collection.json  every endpoint as an importable collection
       src/main/resources/application.yml
       src/main/java/com/tactical/core/
         TacticalCoreApplication.java
@@ -216,9 +226,11 @@ takes the service down. Each entry carries its own optional basic auth credentia
                     InsightService, SampleService, FileRecords, FileMapping, FileIngestService,
                     TextTransformService, PromptEnhanceService, PersonaRouter,
                     ExpertiseRanker, SolutionService, PipelineService, PipelineRunner,
-                    PipelineComponents, PipelineSamples
-        web/        Chat, Persona, PersonaRoute, Solution, Search, Core, Rag, RagChat, Ingest,
-                    IngestJobs, Export, Report, System, Insight, Sample, File, Text, Prompt,
+                    PipelineComponents, PipelineSamples, ConversationService, LlmEndpoints,
+                    EmbeddingBenchmark
+        web/        Chat, Conversation, Persona, PersonaRoute, Solution, Search, Core, Rag, RagChat, LlmEndpoint,
+                    Embedding,
+                    Ingest, IngestJobs, Export, Report, System, Insight, Sample, File, Text, Prompt,
                     Pipeline, Help controllers
 
 ## Verify the installation
@@ -227,7 +239,7 @@ One script runs every pipeline below in order and prints PASS or FAIL with the H
 
     scripts/verify.sh                                  # http://localhost:8080, core "verify"
     scripts/verify.sh http://host:8080 mycore
-    VERIFY_QUERY="cleaning oceans from plastic pollution" scripts/verify.sh
+    VERIFY_QUERY="microplastics in marine food webs and marine conservation" scripts/verify.sh
     VERIFY_TIMEOUT=300 scripts/verify.sh               # per-request limit, 180s by default
 
 It stops at once when the service does not answer at all, bounds every request, lists every
@@ -238,20 +250,27 @@ with 409, append=true adds a second file to an index that is already there and k
 file's documents (only the fields the index does not have yet are added, so a field the first
 file typed differently keeps its type instead of failing the append), idMode=create rejects the
 ids already stored, a JSON body without an array has
-to answer 400, and the import ledger is read back. Every file in sample-data is posted at the endpoint too: the 24
-NDJSON documents are indexed, the 415 entry persona export is trimmed to three fields and
+to answer 400, and the import ledger is read back. Every file in sample-data is posted at the
+endpoint too: the 27 NDJSON documents are indexed, the 415 entry persona export is trimmed to
+three fields and
 indexed, and the 36,937 row quote corpus is parsed by a dry run.
 The four text passes are checked too: correction, translation, improvement and variation each
-answer, and a translate with no target has to be refused with 400. The pipeline endpoints are
-covered as well: the samples are listed, the component list is read, a pipeline is created,
-a component is appended to it, it is run, renamed, stripped of a step and deleted.
+answer, a named pass answers on its own, and a translate with no target or an unknown focus has
+to be refused with 400. The pipeline endpoints are
+covered as well: the samples are listed, the component list is read, the seeded
+embedding-benchmark pipeline is run so every embedding model of the endpoint index is timed, a
+pipeline is created, a component is appended to it, it is run, renamed, stripped of a step and
+deleted. Conversations
+are checked with several user turns in one body: the thread is read back in the order it was
+sent, the last user turn is answered and appended, and a follow-up posting the new turn alone
+lands on the same thread.
 
 scripts/test.sh is the same pipeline as plain curl calls: it counts nothing and prints every
 response as it arrives with its HTTP status, so one step can be read on its own or piped into jq:
 
     scripts/test.sh                                    # http://localhost:8080, core "verify"
     scripts/test.sh http://host:8080 mycore
-    TEST_QUERY="cleaning oceans from plastic pollution" scripts/test.sh
+    TEST_QUERY="microplastics in marine food webs and marine conservation" scripts/test.sh
     TEST_TIMEOUT=300 scripts/test.sh                   # per-request limit, 180s by default
 
 ### The same pipelines by hand
@@ -266,41 +285,55 @@ In the order they should pass:
     curl -s -X POST http://localhost:8080/api/personas/import -H "Content-Type: application/json" \
       -d '{"path":"classpath:sample-data/personas-export.json"}'
     curl -s http://localhost:8080/api/personas
-    curl -s http://localhost:8080/api/personas/magician
 
-    # 3  define one inline, read it back by its id, then remove it
+    # 3  define the Marine Biologist inline: every persona call below names it, so it stays
     curl -s -X POST http://localhost:8080/api/personas -H "Content-Type: application/json" \
-      -d '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+      -d '{"name":"Marine Biologist","instructions":"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.","tone":"Precise","category":"science","expertise_areas":["Marine Biology","Marine ecosystems and their conservation"]}'
+    curl -s http://localhost:8080/api/personas/marine-biologist
+
+    # 3b define a second one, read it back by its id, then remove it
+    curl -s -X POST http://localhost:8080/api/personas -H "Content-Type: application/json" \
+      -d '{"name":"Reviewer","instructions":"List the three weakest points of the microplastic monitoring plan.","tone":"Blunt"}'
     curl -s http://localhost:8080/api/personas/reviewer
     curl -s -X DELETE http://localhost:8080/api/personas/reviewer
 
     # 4  a complete answer, then a streamed one - with and without a persona
     curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" \
-      -d '{"prompt":"Reply with the single word: ready"}'
+      -d '{"prompt":"Name one species that ingests microplastics, in one word."}'
     curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" \
-      -d '{"prompt":"Reply with the single word: ready","persona":"magician"}'
+      -d '{"prompt":"Name one species that ingests microplastics, in one word.","persona":"marine-biologist"}'
     curl -sN -X POST http://localhost:8080/api/chat/stream -H "Content-Type: application/json" \
-      -d '{"prompt":"Say hello in one short sentence."}'
+      -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web."}'
     curl -sN -X POST http://localhost:8080/api/chat/stream -H "Content-Type: application/json" \
-      -d '{"prompt":"Say hello in one short sentence.","persona":"angel"}'
+      -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web.","persona":"marine-biologist"}'
 
-    # 4b the four text passes - correct, translate, improve, variation
+    # 4b the four text passes, and one named pass of each - correct, translate, improve, variation
     curl -s http://localhost:8080/api/text/modes
     curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
-      -d '{"text":"their going too the market tommorow","mode":"correct"}'
+      -d '{"text":"The survey relies on manpower to cover the reef.","mode":"correct","focus":"bias"}'
     curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
-      -d '{"text":"The report is ready.","mode":"translate","target":"German"}'
+      -d '{"text":"Every beach tells the same story.","mode":"translate","focus":"transcreation","target":"German"}'
     curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
-      -d '{"text":"The report is ready.","mode":"variation","count":3,"tone":"formal"}'
+      -d '{"text":"Our survey covers twelve beaches.","mode":"improve","focus":"seo","keywords":"microplastics, marine conservation"}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"Microplastics are in every sample we took.","mode":"variation","focus":"hooks","count":4}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"their going too survey the reef tommorow","mode":"correct"}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"The microplastic survey covers twelve beaches in the marine protected area.","mode":"translate","target":"German"}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"Microplastic concentrations are highest inside the marine protected area.","mode":"variation","count":3,"tone":"formal"}'
 
-    # 4c one rough prompt rewritten, then the same call with a blank prompt refused
+    # 4c one rough prompt rewritten, one fragment expanded, then a blank prompt refused
     curl -s http://localhost:8080/api/prompt/styles
     curl -s -X POST http://localhost:8080/api/prompt/enhance -H "Content-Type: application/json" \
-      -d '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+      -d '{"prompt":"write about our microplastic monitoring programme","style":"detailed","audience":"the marine conservation board"}'
+    curl -s -X POST http://localhost:8080/api/prompt/expand -H "Content-Type: application/json" \
+      -d '{"prompt":"microplastics in the North Sea","audience":"the marine conservation board"}'
 
     # 4d which imported persona should answer this prompt, then that answer
     curl -s -X POST http://localhost:8080/api/personas/route -H "Content-Type: application/json" \
-      -d '{"prompt":"what are the risks of shipping on friday?"}'
+      -d '{"prompt":"which marine species take up microplastics fastest?"}'
 
     # 5  no cores yet on a fresh install
     curl -s http://localhost:8080/api/cores
@@ -316,7 +349,7 @@ In the order they should pass:
 
     # 7  ingest a core: expand, wide net, tag, embed, bulk index
     curl -s -X POST http://localhost:8080/api/ingest -H "Content-Type: application/json" \
-      -d '{"queries":["cleaning oceans from plastic pollution"],"coreName":"verify","embed":true}'
+      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":true}'
 
     # 8  the core exists, and its vector field is readable
     curl -s http://localhost:8080/api/cores/verify/mapping
@@ -325,38 +358,38 @@ In the order they should pass:
 
     # 9  BM25, kNN and hybrid - one body, three modes
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","mode":"text","k":5}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","mode":"text","k":5}'
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","mode":"knn","k":5}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","mode":"knn","k":5}'
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","mode":"hybrid","k":5}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","mode":"hybrid","k":5}'
 
     # 10 tag scoped kNN, then the tag counts behind the navigation
     curl -s -X POST http://localhost:8080/api/search -H "Content-Type: application/json" \
-      -d '{"tags":["cleaning oceans from plastic pollution"],"cores":["knowledge_core_verify"]}'
+      -d '{"tags":["microplastics in marine food webs and marine conservation"],"cores":["knowledge_core_verify"]}'
     curl -s -X POST http://localhost:8080/api/search/tags -H "Content-Type: application/json" \
       -d '{"cores":["knowledge_core_verify"]}'
 
     # 11 what the hits say in plain prose, and the keywords they never carried
     curl -s -X POST http://localhost:8080/api/search/summary -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","hits":[]}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","hits":[]}'
     curl -s -X POST http://localhost:8080/api/search/keywords -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","hits":[]}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","hits":[]}'
 
     # 12 RAG - paste the hits array of the hybrid response into the body
     curl -s -X POST http://localhost:8080/api/rag/synthesize -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","hits":[]}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","hits":[]}'
 
     # 13 the same ingest as a background job: submit, list, read by id, cancel
     curl -s -X POST http://localhost:8080/api/ingest/jobs -H "Content-Type: application/json" \
-      -d '{"queries":["cleaning oceans from plastic pollution"],"coreName":"verify","embed":true}'
+      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":true}'
     curl -s http://localhost:8080/api/ingest/jobs
     curl -s http://localhost:8080/api/ingest/jobs/{id}
     curl -s -X DELETE http://localhost:8080/api/ingest/jobs/{id}
 
     # 14 the whole RAG turn in one call, answered as a persona
     curl -s -X POST http://localhost:8080/api/rag/chat -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","mode":"hybrid","k":5,"persona":"magician"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","mode":"hybrid","k":5,"persona":"marine-biologist"}'
 
     # 15 both export formats, then the installation's own report
     curl -s "http://localhost:8080/api/export/cores/verify?format=ndjson&limit=5"
@@ -373,7 +406,7 @@ either a delta or a final done event carrying the token count and the persona.
 ### Every endpoint as a copy-paste sheet
 
 The service prints the whole scripted sequence itself: eighteen numbered blocks, one complete
-curl command per line, already addressed to the host you ask it from. Block 15 runs all sixteen
+curl command per line, already addressed to the host you ask it from. Block 15 runs all seventeen
 seeded pipelines, one command each.
 
     curl -s http://localhost:8080/api/help
@@ -383,6 +416,59 @@ seeded pipelines, one command each.
 The order is the order scripts/verify.sh uses, so the sheet also runs top to bottom as a shell
 script; the last line, which deletes the core, is marked destructive.
 
+## Postman
+
+The whole API also ships as a Postman collection,
+postman/tactical-core.postman_collection.json: fifteen folders, one request per endpoint, every
+body already written, and the values a run needs held in collection variables instead of typed
+into each request.
+
+1. **Import it.** In Postman, Import > File, then choose
+   postman/tactical-core.postman_collection.json. The collection opens as fifteen folders, in the
+   order this guide and /api/help use.
+2. **Point it at your service.** Open the collection, tab Variables, and check baseUrl: it is
+   http://localhost:8080, the port the jar listens on. Every other variable already holds a usable
+   value; edit core and query to work on your own topic.
+3. **Send 1 Installation > Health.** It answers ollama and Elasticsearch reachability, the core
+   count and the persona count, so a missing dependency shows up here instead of in a later
+   request.
+4. **Make the voice the later calls name.** 3 Personas > Import the shipped export loads the 415
+   personas, and 3 Personas > Define Marine Biologist defines the persona the chat, conversation,
+   RAG and solution requests send as persona={{persona}}.
+5. **Build the core the reads depend on.** 11 Ingestion > Core from topics indexes {{core}}, which
+   the search, RAG, core and export requests all read. The pipeline requests need that core and the
+   seventeen samples the service writes at startup.
+6. **Copy ids forward.** Create a conversation and its conv_ id goes into conversationId, which the
+   read, append and delete requests use; submit an ingest job and its id goes into jobId, which the
+   job read and cancel requests use.
+7. **Keep the hosted token out of the file.** openaiKey is empty on purpose: the token lives in
+   OPENAI_PROJECT_API_KEY, never in the collection. Paste it into openaiKey, then send 2 LLM
+   endpoints > Define OpenAI and > Activate an endpoint. Left empty, ollama answers and the openai
+   entry carries no token.
+
+The variables, all editable on the collection Variables tab:
+
+| Variable | Default | What it is |
+| --- | --- | --- |
+| baseUrl | http://localhost:8080 | the service |
+| core | verify | the core the ingest and core requests build and read |
+| coreIndex | knowledge_core_verify | that core as an index name |
+| query | microplastics in marine food webs and marine conservation | the topic every search, ingest and pipeline run uses |
+| persona | marine-biologist | the persona a chat turn is answered in |
+| llmEndpoint | openai | the endpoint 2 LLM endpoints defines and activates |
+| openaiKey | (empty) | the hosted token, never stored in the file |
+| conversationId | (empty) | the id a create-conversation request fills in from the conversation it just created |
+| jobId | (empty) | the id the ingest job submit prints |
+| pipelineId | hybrid-cited-answer | a seeded pipeline |
+| remoteUrl | https://example.com/data.json | the file 11 Ingestion > Import a url fetches |
+| s3Profile | default | the S3 profile a bucket import uses |
+| localFile | sample-data/quotes.csv | the file the multipart uploads post |
+
+A request whose description says it is destructive deletes something: the core, a persona, a
+conversation, a pipeline, an ingest job or an S3 profile. Every other request only reads or adds.
+The collection is the same ground the copy-paste sheet covers, so a request that fails can be
+compared with its curl line from /api/help.
+
 ## Endpoints
 
 | Method | Path | Body | Returns |
@@ -390,18 +476,30 @@ script; the last line, which deletes the core, is marked destructive.
 | GET | /api/help | optional core and query | every scripted call as one copy-paste curl command |
 | GET | /api/health | - | ollama and elasticsearch reachability, core count, persona count |
 | GET | /api/models | - | the model ids the host serves |
+| GET | /api/llm/endpoints | - | the active id, and every endpoint: id, label, baseUrl, both model names, whether a token is set, active |
+| POST | /api/llm/endpoints | id (or label), baseUrl, chatModel, embeddingModel, apiKey, optional active | the stored endpoint, its token reported as set |
+| POST | /api/llm/endpoints/{id}/activate | - | the endpoint every model call now goes to |
+| DELETE | /api/llm/endpoints/{id} | - | the id that was removed and the new active one; the last entry cannot go |
+| POST | /api/llm/embeddings/benchmark | optional text, runs, models, activate | every model of the index whose id carries "embed" plus each endpoint's configured model timed on one probe, fastest first, with the winner, the same rows as a plain-text table, and the endpoint activated when activate is true |
+| GET | /api/llm/usage | query: limit | the model calls the API made with their user prompts, the input and output tokens over all of them, the per-model breakdown and the newest calls |
 | GET | /api/personas | - | id, name, directive and source of every imported persona |
 | GET | /api/personas/{id} | - | one persona by id or name, 404 when unknown |
 | POST | /api/personas | name, instructions, optional description, tone, category, icon, expertise_areas, tags | the stored persona, with the directive built from it |
 | POST | /api/personas/import | optional path (classpath: or absolute) | total, created, skipped, log, and every persona written to knowledge_personas with a vector from its expertise areas and tags |
 | DELETE | /api/personas/{id} | - | the id that was removed |
 | POST | /api/personas/route | prompt, optional model | the persona id that should answer, chosen by vector similarity to the persona index, why, the two runners-up, the answer itself, model, timeMs |
-| POST | /api/solution | task, optional style, top and model | the task, its enhancement, expertise_areas ranked across the registry, the personas behind them, the solution, and every step of the run with its own time |
+| POST | /api/solution | task, optional style (balanced, concise, detailed, technical, creative - the enhancement, not a translation), top and model | the task, its enhancement, expertise_areas ranked across the registry, the personas behind them, the solution, its ten point agenda and tookMs - the run trace is not returned |
 | POST | /api/chat | prompt or messages, optional model, optional persona | answer, model, persona, timeMs |
 | POST | /api/chat/stream | prompt or messages, optional persona | SSE frames: delta, then done with tokens and persona |
-| POST | /api/text/transform | text, mode (correct, translate, improve, variation), optional target, tone, count, model | the transformed text, alternatives, notes, model, timeMs |
-| GET | /api/text/modes | - | the four modes, what each does, and whether it needs a target language |
+| POST | /api/chat/conversation | optional metadata, messages (items is accepted too), persona, model, reply | the created conversation with persona, persona_name, persona_reason, model, and the answer appended as the last turn; the persona instructions element is the system message of that answer |
+| GET | /api/chat/conversation | query: limit | object list, data, first_id, last_id, has_more |
+| GET | /api/chat/conversation/{id} | - | one conversation, 404 in the OpenAI error envelope |
+| POST | /api/chat/conversation/{id} | optional metadata, messages, persona, model, reply | the conversation, with the turns the body carried appended to the stored thread and a new user turn answered in the voice already recorded |
+| DELETE | /api/chat/conversation/{id} | - | id, object conversation.deleted, deleted true |
+| POST | /api/text/transform | text, mode (correct, translate, improve, variation), optional focus, target, tone, count, audience, format, keywords, model | mode, focus, the transformed text, alternatives, notes, model, timeMs |
+| GET | /api/text/modes | - | the four modes, what each does, whether it needs a target language, its default pass and every named pass it carries |
 | POST | /api/prompt/enhance | prompt, optional style (balanced, concise, detailed, technical, creative), audience, model | the rewritten prompt, what was added, style, model, timeMs |
+| POST | /api/prompt/expand | prompt, optional audience and model | the expanded prompt as a complete brief, what was added, style "expanded", model, timeMs |
 | GET | /api/prompt/styles | - | the five rewrite styles and what each one changes |
 | POST | /api/search | query, mode, k, cores, tags | hits, total, tookMs, scopeNote |
 | POST | /api/search/tags | cores | tag and count pairs |
@@ -441,6 +539,204 @@ script; the last line, which deletes the core, is marked destructive.
 | DELETE | /api/pipeline/{id}/steps/{stepId} | - | the pipeline without that step |
 | POST | /api/pipeline/{id}/run | query, optional model and persona | ok, every step with its output and ms, the result of the last step, tookMs |
 
+### Switch the model host
+
+The model host is an entry in an index rather than a fixed property. /api/llm/endpoints lists every
+OpenAI-compatible host the service can talk to, which one is active, and whether a token is set. The
+index is seeded from tactical.llm.endpoints, always carries a local ollama entry, and is edited
+while the service runs, so a provider is switched with one call and no restart. Every model call -
+chat, embeddings, query expansion and synthesis - goes to the active entry, with that entry own base
+URL, token and model names.
+
+    curl -s http://localhost:8080/api/llm/endpoints
+
+    # define a host: id (or label), baseUrl, both model names and the token
+    curl -s -X POST http://localhost:8080/api/llm/endpoints \
+      -H "Content-Type: application/json" \
+      -d '{"id":"openai","label":"OpenAI","baseUrl":"https://api.openai.com/v1","apiKey":"...","chatModel":"gpt-4o-mini","embeddingModel":"text-embedding-3-small"}'
+
+    # switch to it, then back to the local host
+    curl -s -X POST http://localhost:8080/api/llm/endpoints/openai/activate
+    curl -s -X POST http://localhost:8080/api/llm/endpoints/ollama/activate
+
+    # remove one; the last entry stays, because a model call needs a host
+    curl -s -X DELETE http://localhost:8080/api/llm/endpoints/openai
+
+An id comes from the body or from the label, slugged, so posting the same label twice replaces that
+entry instead of adding a second one. A base URL must start with http:// or https://, and a missing
+one is refused with 400; activating an id the index does not hold is 404, and removing the last
+entry is 409. The two seeded entries are ollama, the local host, and openai, whose token is read
+from OPENAI_PROJECT_API_KEY - kept in Dashboard > Secrets and exported, never written into the
+project - so with the token unset ollama is the only host that can answer.
+
+### Which embedding model is fastest
+
+Every endpoint names an embedding model, and POST /api/llm/embeddings/benchmark times them on one
+probe. A body that names no models times every model the host serves whose id carries "embed",
+plus the endpoint's configured embedding model, so a host with several embedding models is
+compared across all of them and a host that cannot list its models still contributes the one it
+names; models names the models to time instead. Each model is embedded runs times (two by
+default, five at most) and its best time is kept, so a cold first call does not decide the
+ranking. The answer lists every model with its endpoint, its milliseconds, the width in
+dimensions and its own run times, fastest first, then the winner as fastest, and repeats the same
+rows as one plain-text table in table, so a report or a prompt can quote the run as it is.
+activate=true makes the endpoint of the fastest model the active one, which is
+how a benchmark turns into a choice, and a model that cannot answer is reported with the host's own
+reason at the end of the list instead of failing the whole run. activate=true makes the endpoint of the fastest model the active one, which is
+how a benchmark turns into a choice, and a model that cannot answer is reported with the host's own
+reason at the end of the list instead of failing the whole run.
+
+    # every embedding model of the index timed, two runs each
+    curl -s -X POST http://localhost:8080/api/llm/embeddings/benchmark
+
+    # one probe, three runs each, then switch to the fastest host
+    curl -s -X POST http://localhost:8080/api/llm/embeddings/benchmark \
+      -H "Content-Type: application/json" \
+      -d '{"text":"microplastics in marine food webs","runs":3,"activate":true}'
+
+    # the same model names on every host, so two providers are compared on equal terms
+    curl -s -X POST http://localhost:8080/api/llm/embeddings/benchmark \
+      -H "Content-Type: application/json" \
+      -d '{"models":["nomic-embed-text","text-embedding-3-small"]}'
+
+    # the same comparison as a pipeline run: one step, no completion
+    curl -s -X POST http://localhost:8080/api/pipeline/embedding-benchmark/run \
+      -H "Content-Type: application/json" -d '{"query":"microplastics in marine food webs"}'
+
+### What the model calls cost
+
+Every model call the API makes - a chat turn, a streamed answer, a query expansion, a synthesis,
+an embedding - goes through one client, and that client writes one record per call to
+knowledge_llm_usage: the operation, the endpoint, the model, the user prompt the call was made
+with, the input tokens, the output tokens and how long it took. The prompt is the user's own words
+- the last user turn of a chat call, the text an embedding was built from - kept as the first 500
+characters so the log stays a log. Nothing has to be enabled, and a write that fails never fails
+the call it describes. GET /api/llm/usage reads the log back: the number of calls, the input and
+output tokens summed over all of them, the same totals per model, and the newest calls with their
+prompts, newest first.
+The totals are an aggregation over the whole index, not over the page of recent calls, so they
+stay right however much the service has been used.
+
+    # the whole API's usage: totals, per-model breakdown, newest calls
+    curl -s http://localhost:8080/api/llm/usage
+    curl -s "http://localhost:8080/api/llm/usage?limit=50"
+
+A host that reports no usage leaves the two counts at zero rather than failing the call, so a
+provider that omits them shows its calls but not its tokens. The index is refreshed before it is
+read, so a call made a second ago is already counted; the log is a plain index, so it can be
+deleted like any other when its history is no longer wanted.
+
+### Conversations
+
+A conversation is a stored list of turns in the OpenAI shape: the id starts conv_, created_at
+is epoch seconds, metadata is the caller own map, and the list answer is the usual envelope
+(object list, data, first_id, last_id, has_more). POST creates, POST with an id updates, DELETE
+removes, and a GET reads one back or lists them newest first. Messages are kept exactly as sent,
+each stamped with the second it was added, and the store is the cluster
+(knowledge_conversations), so a conversation outlives a restart. items is accepted in place of
+messages, so a body written for the OpenAI conversations API posts unchanged.
+
+    # create one and keep the id it prints, so every call below addresses the real conversation
+    CONV=$(curl -s -X POST http://localhost:8080/api/chat/conversation \
+      -H "Content-Type: application/json" \
+      -d '{"metadata":{"topic":"microplastics"},"messages":[{"role":"user","content":"which species take up microplastics fastest?"}]}' \
+      | grep -o '"id":"conv_[^"]*"' | head -1 | cut -d'"' -f4)
+    echo "$CONV"
+
+    # update replaces the metadata and appends the messages the body carries
+    curl -s -X POST http://localhost:8080/api/chat/conversation/$CONV \
+      -H "Content-Type: application/json" \
+      -d '{"metadata":{"topic":"microplastics","owner":"ops"},"messages":[{"role":"assistant","content":"Filter feeders such as mussels and lugworms carry the highest body burdens."}]}'
+
+    curl -s http://localhost:8080/api/chat/conversation/$CONV
+    curl -s "http://localhost:8080/api/chat/conversation?limit=20"
+    curl -s -X DELETE http://localhost:8080/api/chat/conversation/$CONV
+
+Every conversation also has a voice. A body that ends on a user message is answered, and the
+answer is appended as the last turn: name the persona with persona, or leave it out and the last
+message is routed to one - the same persona index /api/personas/route reads first, so the choice
+costs one embedding rather than a completion, and the configured default persona answers when the
+index matches nothing. The document reports which voice decided it - persona, persona_name,
+persona_reason and model - on create and on update, and a GET returns them with the turns. A
+persona that was never imported is refused with 404 instead of quietly answered in another voice,
+and reply=false stores the turns and answers nothing, which is what a client that only wants
+OpenAI-style storage sends. A conversation grows by appending: the turns an update carries are
+added after the ones already stored, so a follow-up sends the new turn alone and it is answered in
+the voice the conversation already has, with every stored turn in front of the model.
+
+    # routed: the last message picks the voice, and the answer comes back as the last turn
+    curl -s -X POST http://localhost:8080/api/chat/conversation \
+      -H "Content-Type: application/json" \
+      -d '{"messages":[{"role":"user","content":"which marine species take up microplastics fastest?"}]}'
+
+    # explicit: this persona answers, whatever the message is about; the id it prints is kept
+    CONV=$(curl -s -X POST http://localhost:8080/api/chat/conversation \
+      -H "Content-Type: application/json" \
+      -d '{"persona":"marine-biologist","messages":[{"role":"user","content":"which microplastic size class should a beach survey target first?"}]}' \
+      | grep -o '"id":"conv_[^"]*"' | head -1 | cut -d'"' -f4)
+
+    # a follow-up: the new turn alone, appended to the stored thread and answered in the same voice
+    curl -s -X POST http://localhost:8080/api/chat/conversation/$CONV \
+      -H "Content-Type: application/json" \
+      -d '{"messages":[{"role":"user","content":"how deep does that exposure reach?"}]}'
+
+    # several turns in one body, in the voice of a persona defined inline: every turn is stored in
+    # the order it was sent, and only the last user turn is answered
+    curl -s -X POST http://localhost:8080/api/personas \
+      -H "Content-Type: application/json" \
+      -d '{"name":"Marine Biologist","instructions":"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.","tone":"Precise","category":"science","expertise_areas":["Marine Biology","Marine ecosystems and their conservation"]}'
+
+    CONV=$(curl -s -X POST http://localhost:8080/api/chat/conversation \
+      -H "Content-Type: application/json" \
+      -d '{"persona":"marine-biologist","metadata":{"topic":"microplastics"},"messages":[{"role":"user","content":"Which species are most exposed to microplastics in the North Sea?"},{"role":"assistant","content":"Filter feeders take particles up directly: mussels, lugworms and copepods carry the highest body burdens."},{"role":"user","content":"How deep does that exposure reach?"},{"role":"user","content":"And what would you measure first on a survey?"}]}' \
+      | grep -o '"id":"conv_[^"]*"' | head -1 | cut -d'"' -f4)
+
+    # one more turn, then the whole conversation back in the order it was added
+    curl -s -X POST http://localhost:8080/api/chat/conversation/$CONV \
+      -H "Content-Type: application/json" \
+      -d '{"messages":[{"role":"user","content":"Which of those measurements is the cheapest?"}]}'
+    curl -s http://localhost:8080/api/chat/conversation/$CONV
+
+    # storage only: the turns are kept and no model is called
+    curl -s -X POST http://localhost:8080/api/chat/conversation \
+      -H "Content-Type: application/json" \
+      -d '{"reply":false,"messages":[{"role":"user","content":"noted"}]}'
+
+A missing id answers 404 in OpenAI error envelope - error with message, type, param and the code
+conversation_not_found - rather than the flat error the rest of the API returns.
+
+### Text passes
+
+One endpoint does the four edits a writing tool needs, and each mode carries named passes, so one
+call can be as narrow as a bias check or as broad as a rewrite. GET /api/text/modes prints the four
+with their passes, the default of each and the field a pass needs, so a client builds its menu from
+the service.
+
+| Mode | Default pass | The passes it carries |
+| --- | --- | --- |
+| correct | grammar | grammar (Spelling & Grammar Fix), consistency (Fact-Checking & Consistency), format (Formatting & Capitalization), clarity (Clarity & Ambiguity Removal), bias (Bias & Inclusivity Check) |
+| translate | direct | direct (Direct / Literal Translation), transcreation (Transcreation) - both need target |
+| improve | concise | concise (Conciseness & Summarization), expand (Expansion & Elaboration), flow (Flow & Readability Optimization), vocabulary (Vocabulary & Impact Enhancement), seo (SEO & Keyword Integration, needs keywords) |
+| variation | tone | tone (Tone & Voice Shifting), audience (Audience Adaptation, needs audience), format (Format Conversion, needs format), hooks (Paraphrasing & A/B Hook Generation) |
+
+    # a named pass inside a mode: the bias check, then the SEO pass
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"The survey relies on manpower to cover the reef.","mode":"correct","focus":"bias"}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"Our survey covers twelve beaches.","mode":"improve","focus":"seo","keywords":"microplastics, marine conservation"}'
+
+    # transcreation, an audience rewrite, and four hooks to A/B test
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"Every beach tells the same story.","mode":"translate","focus":"transcreation","target":"German"}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"Microplastics are in every sample we took.","mode":"variation","focus":"audience","audience":"a 12 year old"}'
+    curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
+      -d '{"text":"Microplastics are in every sample we took.","mode":"variation","focus":"hooks","count":4}'
+
+Without a focus the mode's first pass runs, so every body written before the passes existed keeps
+its behaviour. The answer names the pass it ran in focus, and a pass that needs a field is refused
+with 400 when it is missing rather than quietly falling back to the default.
+
 ### Enhance a prompt
 
 One endpoint sharpens a prompt: it keeps the intent, adds the role to take, the context, the
@@ -454,11 +750,21 @@ builds its menu from the service:
 
     curl -s -X POST http://localhost:8080/api/prompt/enhance \
       -H "Content-Type: application/json" \
-      -d '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+      -d '{"prompt":"write about our microplastic monitoring programme","style":"detailed","audience":"the marine conservation board"}'
 
     curl -s -X POST http://localhost:8080/api/prompt/enhance \
       -H "Content-Type: application/json" \
-      -d '{"prompt":"summarise the incident report","style":"concise"}'
+      -d '{"prompt":"summarise the microplastic survey report","style":"concise"}'
+
+    # the same rewrite under its own name: a fragment in, a complete brief out
+    curl -s -X POST http://localhost:8080/api/prompt/expand \
+      -H "Content-Type: application/json" \
+      -d '{"prompt":"microplastics in the North Sea","audience":"the marine conservation board"}'
+
+POST /api/prompt/expand is that rewrite fixed to the full brief, for a client that only wants a
+fragment turned into a task: prompt is required, audience and model are optional, and the answer
+carries the expanded prompt, what was added and style "expanded". A blank prompt is refused with
+400 there too, so a client never receives a silent no-op.
 
 The styles are balanced (the default), concise, detailed, technical and creative. A blank
 prompt, or a style that does not exist, is refused with 400 and the list of the five, so a
@@ -487,12 +793,12 @@ voice that is not in the registry. The id it returns is also what a chat or RAG 
 
     curl -s -X POST http://localhost:8080/api/personas/route \
       -H "Content-Type: application/json" \
-      -d '{"prompt":"what are the risks of shipping on friday?"}'
+      -d '{"prompt":"which marine species take up microplastics fastest?"}'
 
     # the same prompt again, in the voice the id names
     curl -s -X POST http://localhost:8080/api/chat \
       -H "Content-Type: application/json" \
-      -d '{"prompt":"what are the risks of shipping on friday?","persona":"magician"}'
+      -d '{"prompt":"which marine species take up microplastics fastest?","persona":"marine-biologist"}'
 
 The response holds persona (the id), name, reason, alternatives, answer, model and timeMs.
 answer is the prompt run as that persona, so one call routes and answers; it is null only when
@@ -506,19 +812,40 @@ One call takes a task all the way to a solution, as a pipeline of three steps: t
 sharpened by the same enhancement /api/prompt/enhance runs, the sharpened task is matched against
 every expertise area the persona registry carries, and the solution is written in the voice of
 the persona whose expertise decided it. The answer carries both forms: the structured fields (the
-task, its enhancement, expertise_areas, the personas behind them and the solution) and the trace
-of the run, every step with its own output and time.
+task, its enhancement, expertise_areas, the personas behind them, the solution and its ten point
+agenda) and how long the run took. The run's own steps are read to fill those fields and are not
+returned, so the answer is the solution and nothing else.
 
     curl -s -X POST http://localhost:8080/api/solution \
       -H "Content-Type: application/json" \
-      -d '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+      -d '{"task":"design a monitoring plan for microplastic concentrations inside a marine protected area","style":"detailed","top":5}'
 
 | Body field | Default | What it does |
 | --- | --- | --- |
 | task | required | the task to solve; a blank one is refused with 400 |
-| style | balanced | the enhancement style: balanced, concise, detailed, technical or creative |
+| style | balanced | how the task is sharpened before it is solved: balanced, concise, detailed, technical or creative. It changes the enhancement, never the language of the answer |
 | top | 5 | how many expertise areas to rank, capped at 20 |
 | model | the configured chat model | the model every step of the run uses |
+
+style is the same five the prompt endpoint publishes, and it is passed straight to the enhance
+step, so it decides how far the task is expanded: balanced keeps it about the length it came in,
+concise trims it to the goal and the format, detailed adds context and constraints, technical
+asks for precise terms and numbers, creative loosens the framing. It is not a language switch,
+and an unknown style is refused with 400 and the list of the five.
+
+Translation is a different call. POST /api/text/transform with mode translate and a target
+language translates a finished text and keeps its names and numbers; a solution is written in the
+language of the task, so a task asked for in German is solved in German with style left alone:
+
+    # sharpen hard, then solve: style decides the enhancement only
+    curl -s -X POST http://localhost:8080/api/solution \
+      -H "Content-Type: application/json" \
+      -d '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+
+    # translate a finished text instead: mode translate, and the language it goes into
+    curl -s -X POST http://localhost:8080/api/text/transform \
+      -H "Content-Type: application/json" \
+      -d '{"text":"Our checkout conversion dropped 12% after the redesign.","mode":"translate","target":"German"}'
 
 expertise_areas come back best first, each with the score the model gave it, the personas that
 cover it and a one-line why. When the model answers in prose instead of JSON, the words the task
@@ -526,6 +853,12 @@ shares with each area decide the order, so a local model still returns a usable 
 personas behind the areas are scored by the areas they cover and the three best are returned;
 the solution step carries persona "auto", which the runner resolves to the top-ranked persona of
 the expertise step, so the answer is written in the voice that fits the task.
+
+The solution closes with an agenda, and the response repeats it as agenda: the answer is asked to
+end with a line reading AGENDA followed by exactly ten numbered points, and those points come back
+as one string each, in order, capped at ten, so a client renders the plan as a checklist instead
+of parsing prose. A model that leaves the heading out still fills the field: its numbered lines
+are read as the agenda then.
 
 The route is the same document shape a stored pipeline has, and its three steps are published by
 /api/pipeline/components as solution.enhance, solution.expertise and solution.answer, so the same
@@ -537,7 +870,7 @@ The project ships three files in sample-data, and scripts/import-samples.sh load
 
 | File | Loaded by | Becomes |
 | --- | --- | --- |
-| sample-data/documents.ndjson | POST /api/samples/import | 24 source documents, one per line, across oceanography, malware, strategy and risk |
+| sample-data/documents.ndjson | POST /api/samples/import | 27 source documents, one per line: oceanography, microplastics and marine conservation, then malware, strategy and risk |
 | sample-data/quotes.csv | POST /api/samples/import-quotes | 36,937 quotes as source documents: the quote as snippet and content, the author as title, the row tags as tags |
 | sample-data/personas-export.json | PERSONA_SAMPLE_FILE at startup | 415 personas, so a route or a chat turn can name any of them |
 
@@ -564,8 +897,9 @@ quote-1 to quote-n), so a second run updates in place instead of duplicating:
       -H "Content-Type: application/json" \
       -d '{"path":"classpath:sample-data/personas-export.json"}'
 
-The default QUERY in scripts/verify.sh is "cleaning oceans from plastic pollution", which the sample set covers, so the pipelines
-after the import have documents to find. Ingestion reads every index except the app's own, so a
+The default QUERY in scripts/verify.sh is "microplastics in marine food webs and marine
+conservation", which the sample set covers, so the pipelines after the import have documents to
+find. Ingestion reads every index except the app's own, so a
 sample index left in place keeps feeding the cores; point your own indices at real content and
 leave these out when you move past the samples.
 
@@ -579,9 +913,10 @@ declares sample-data as a resource, so every file in it lands inside the jar.
 The registry starts from sample-data/personas-export.json: 415 personas imported at startup
 (PERSONA_AUTO_IMPORT, on by default), which is why the first route or chat body can already name
 one. Point PERSONA_SAMPLE_FILE at your own export to load that instead, or turn auto-import off
-and drive the registry through the endpoints. verify.sh imports that same export, so the ids it
-names are always there: magician for a complete answer, angel for a streamed one. The registry is
-in memory, so the startup import is what fills it after every restart.
+and drive the registry through the endpoints. verify.sh imports that same export and then defines
+the Marine Biologist inline, so marine-biologist answers in every persona call of this README: it
+is the voice the chat, routing, conversation and RAG examples all name. The registry is in
+memory, so the startup import is what fills it after every restart.
 
 The import also mirrors the personas into Elasticsearch, in the persona index knowledge_personas:
 each entry carries its expertise areas and tags plus one dense_vector built from exactly those
@@ -598,21 +933,26 @@ line reports the index as skipped when the cluster or the model is unavailable.
     # any path works the same way, and a prompt-hub export (Elasticsearch hits, each persona
     # under _source) imports unchanged:  -d '{"path":"/home/me/personas.json"}'
     curl -s http://localhost:8080/api/personas
-    curl -s http://localhost:8080/api/personas/magician
 
-    # chat as one of them: the id, or the display name, goes in the body
+    # define the Marine Biologist inline, without a file: the name becomes the id, slugged
+    curl -s -X POST http://localhost:8080/api/personas -H "Content-Type: application/json" \
+      -d '{"name":"Marine Biologist","instructions":"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.","tone":"Precise","category":"science","expertise_areas":["Marine Biology","Marine ecosystems and their conservation"]}'
+    curl -s http://localhost:8080/api/personas/marine-biologist
+
+    # chat as that voice: the id, or the display name, goes in the body
     curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" \
-      -d '{"prompt":"Give me the next action.","persona":"magician"}'
+      -d '{"prompt":"Which microplastic size class should a beach survey target first?","persona":"marine-biologist"}'
 
     curl -sN -X POST http://localhost:8080/api/chat/stream -H "Content-Type: application/json" \
-      -d '{"prompt":"Give me the next action.","persona":"angel"}'
+      -d '{"prompt":"Which microplastic size class should a beach survey target first?","persona":"marine-biologist"}'
 
-    # or define one inline, without a file
+    # a second one, defined and removed again: the whole lifecycle in two calls
     curl -s -X POST http://localhost:8080/api/personas -H "Content-Type: application/json" \
-      -d '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+      -d '{"name":"Reviewer","instructions":"List the three weakest points of the microplastic monitoring plan.","tone":"Blunt"}'
 
     # a body that names no persona falls back to PERSONA_DEFAULT, so the whole service can run
-    # in one voice:  PERSONA_DEFAULT=magician java -jar target/tactical-core-0.1.0.jar
+    # in one voice; name the id of a persona your own export carries:
+    #   PERSONA_DEFAULT=<persona-id> java -jar target/tactical-core-0.1.0.jar
 
 The same import is one command, and it prints the registry so the ids are visible:
 
@@ -740,7 +1080,7 @@ export costs no more heap than its parse, and the spool file is removed whatever
 
 The answer is a stream of SSE frames, so a slow host is visible instead of looking like a hang:
 
-    curl -sN -X POST "$BASE/api/ingest/http?url=https://example.com/data.json&index=orders&idField=id"
+    curl -sN -X POST "http://localhost:8080/api/ingest/http?url=https://example.com/data.json&index=orders&idField=id"
 
     data: {"phase":"fetch","url":"https://example.com/data.json","filename":"data.json","contentType":"application/json","status":200}
     data: {"phase":"download","bytes":524288}
@@ -749,13 +1089,13 @@ The answer is a stream of SSE frames, so a slow host is visible instead of looki
 
 Add stream=false for the one JSON object instead, which is what a script wants:
 
-    curl -s -X POST "$BASE/api/ingest/http?url=https://example.com/data.json&dryRun=true&stream=false"
+    curl -s -X POST "http://localhost:8080/api/ingest/http?url=https://example.com/data.json&dryRun=true&stream=false"
 
 Every option of /api/ingest/file works here unchanged - index, mode, array, include, exclude,
 flatten, idField, idMode, mapping, recreate, append, dryRun, embed and densevector - and each one
 is read from the query string or from a JSON body, so a long request can be posted as one object:
 
-    curl -s -X POST "$BASE/api/ingest/http?stream=false" -H "Content-Type: application/json" -d '{"url":"https://example.com/export.json","array":"payload.items","include":"sku,title","idField":"sku"}'
+    curl -s -X POST "http://localhost:8080/api/ingest/http?stream=false" -H "Content-Type: application/json" -d '{"url":"https://example.com/export.json","array":"payload.items","include":"sku,title","idField":"sku"}'
 
 Only an absolute http or https address is fetched: a file: url, a relative path or a bare host is
 refused with 400 rather than read from disk, a host answering a non-2xx status is reported as 502
@@ -897,7 +1237,9 @@ One call per variation, in the order the script runs them:
 The three shipped samples, posted as they are - the expected counts are the files' own, so a
 reader that quietly drops records fails the check instead of passing with a smaller number:
 
-    # 24 NDJSON documents
+    BASE=http://localhost:8080
+
+    # 27 NDJSON documents
     curl -s -X POST "$BASE/api/ingest/file?index=verify_documents" \
       -F "file=@sample-data/documents.ndjson"
 
@@ -929,9 +1271,9 @@ answer, or one model pass over what the step before it produced. Running a pipel
 single result JSON carrying every step's output, how long it took and the result of the last step,
 so a run can be kept, diffed and compared with the next one.
 
-Sixteen pipelines are seeded: six that cover the main routes, and ten more for testing every shape
-the runner executes. Every start adds the ones that are missing, and POST /api/pipeline/seed
-writes them on demand:
+Seventeen pipelines are seeded: six that cover the main routes, ten more for testing every shape
+the runner executes, and one that times the embedding models of the endpoint index. Every start
+adds the ones that are missing, and POST /api/pipeline/seed writes them on demand:
 
 | Id | Steps | What it answers |
 | --- | --- | --- |
@@ -951,6 +1293,7 @@ writes them on demand:
 | executive-summary | hybrid (k 15), llm | three sentences of findings, then one next action |
 | question-set | kNN, llm (json) | five questions these sources can already answer, as JSON |
 | full-audit | BM25, kNN, hybrid, cited answer | every retriever in one four step run |
+| embedding-benchmark | embedding benchmark | every embedding model of the LLM endpoint index timed on one probe: the fastest first |
 
 A seeded pipeline is never overwritten by a second seed unless replace is on, so a definition that
 was edited stays edited.
@@ -994,7 +1337,7 @@ steps produced: {{query}} is the query the run was called with, {{hits}} the hit
 as numbered lines, {{tags}} the last tag counts as tag (count), and {{input}} the text of the last
 step.
 
-### One run of each of the sixteen
+### One run of each of the seventeen
 
 Every seeded pipeline, with the question its run answers:
 
@@ -1016,90 +1359,114 @@ Every seeded pipeline, with the question its run answers:
 | 14 | executive-summary | three sentences of findings, then one next action |
 | 15 | question-set | five questions these sources can already answer, as JSON |
 | 16 | full-audit | BM25, kNN, hybrid and a cited answer in one four step run |
+| 17 | embedding-benchmark | every embedding model of the LLM endpoint index timed: the fastest first |
 
 The run body is the query alone; model and persona are optional, and a step that carries its own
-wins over the one the run was given. The same sixteen commands are block 15 of /api/help, so a
+wins over the one the run was given. The same seventeen commands are block 15 of /api/help, so a
 sheet taken from the service always matches this list:
 
     # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
     curl -s -X POST http://localhost:8080/api/pipeline/hybrid-cited-answer/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # bm25-brief - keyword search, then a written brief over the six hits
     curl -s -X POST http://localhost:8080/api/pipeline/bm25-brief/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # semantic-keywords - vector search, then five terms to try next, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/semantic-keywords/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # tag-drilldown - the query used as a tag path, then a cited answer from inside it
     curl -s -X POST http://localhost:8080/api/pipeline/tag-drilldown/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # tag-landscape - tag counts and hits, then the themes and the gap they leave
     curl -s -X POST http://localhost:8080/api/pipeline/tag-landscape/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # full-spectrum - BM25 then hybrid, then one cited answer over both
     curl -s -X POST http://localhost:8080/api/pipeline/full-spectrum/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # tags-only - tag counts alone: no search, no model call, the cheapest smoke test
     curl -s -X POST http://localhost:8080/api/pipeline/tags-only/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # retrieval-only - BM25 and kNN side by side, no completion
     curl -s -X POST http://localhost:8080/api/pipeline/retrieval-only/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # wide-cited-answer - a 25 hit hybrid net, answered from the twelve best sources
     curl -s -X POST http://localhost:8080/api/pipeline/wide-cited-answer/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # single-hit-brief - one kNN hit, three sentences: the smallest model call worth making
     curl -s -X POST http://localhost:8080/api/pipeline/single-hit-brief/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # tag-scoped-answer - tag counts, tag scoped kNN, then a cited answer
     curl -s -X POST http://localhost:8080/api/pipeline/tag-scoped-answer/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # comparison-table - where the sources agree and differ, as a JSON table
     curl -s -X POST http://localhost:8080/api/pipeline/comparison-table/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # evidence-json - each claim with the hit number it came from, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/evidence-json/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # executive-summary - three sentences of findings, then one next action
     curl -s -X POST http://localhost:8080/api/pipeline/executive-summary/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # question-set - five questions these sources can already answer, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/question-set/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
     # full-audit - BM25, kNN, hybrid and a cited answer in one four step run
     curl -s -X POST http://localhost:8080/api/pipeline/full-audit/run \
       -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # embedding-benchmark - every embedding model of the LLM endpoint index timed: the fastest first
+    curl -s -X POST http://localhost:8080/api/pipeline/embedding-benchmark/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+
+### The seventeen on their own
+
+scripts/test-pipelines.sh runs the sample pipelines and nothing else: no ingest, no personas, no
+fixtures, so it answers one question - does the pipeline layer run every shape it publishes. It
+seeds the samples that are missing, runs each one once, and prints PASS or FAIL with the run time
+of that run. A pipeline passes when its run answers 200 with "ok":true and a steps array.
+
+    scripts/test-pipelines.sh                           # http://localhost:8080
+    scripts/test-pipelines.sh http://host:8080
+    PIPELINE_QUERY="risk" scripts/test-pipelines.sh
+    PIPELINE_TIMEOUT=300 scripts/test-pipelines.sh      # per-run limit, 180s by default
+
+The topic defaults to "microplastics in marine food webs and marine conservation", which the
+sample set covers, and the exit code is the number of pipelines that failed, so it is 0 only when
+all seventeen pass.
+tags-only and retrieval-only make no model call, so they pass on a service without Ollama; the
+other fourteen need one, and a run that answers ok:false carries the reason in its failing step.
 
 ### The endpoints
 
@@ -1127,7 +1494,7 @@ sheet taken from the service always matches this list:
     curl -s -X POST http://localhost:8080/api/pipeline -H "Content-Type: application/json" \
       -d '{"name":"My pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":5}]}'
     curl -s -X POST http://localhost:8080/api/pipeline/my-pipeline/run \
-      -H "Content-Type: application/json" -d '{"query":"cleaning oceans from plastic pollution"}'
+      -H "Content-Type: application/json" -d '{"query":"microplastics in marine food webs and marine conservation"}'
 
     # add a component by its key: the steps it carries are appended, ids assigned
     curl -s -X POST http://localhost:8080/api/pipeline/my-pipeline/steps \
@@ -1150,7 +1517,7 @@ sheet taken from the service always matches this list:
       "ok": true,
       "id": "hybrid-cited-answer",
       "name": "Hybrid search, cited answer",
-      "query": "cleaning oceans from plastic pollution",
+      "query": "microplastics in marine food webs and marine conservation",
       "tookMs": 4210,
       "steps": [
         {"step": "s1", "type": "search", "ok": true, "ms": 180, "summary": "8 hits of 8",
@@ -1173,7 +1540,7 @@ answers 202 with a job id, and the job reports queued, running, then done or fai
 counts and the log lines it produced.
 
     curl -s -X POST http://localhost:8080/api/ingest/jobs -H "Content-Type: application/json" \
-      -d '{"queries":["cleaning oceans from plastic pollution"],"coreName":"verify","embed":true}'
+      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":true}'
     curl -s http://localhost:8080/api/ingest/jobs
     curl -s http://localhost:8080/api/ingest/jobs/{id}
     curl -s -X DELETE http://localhost:8080/api/ingest/jobs/{id}
@@ -1187,7 +1554,7 @@ One call can also carry the whole RAG turn - search, resolve the originals, answ
 citations - and the installation reports itself in one response:
 
     curl -s -X POST http://localhost:8080/api/rag/chat -H "Content-Type: application/json" \
-      -d '{"query":"cleaning oceans from plastic pollution","mode":"hybrid","k":5,"persona":"magician"}'
+      -d '{"query":"microplastics in marine food webs and marine conservation","mode":"hybrid","k":5,"persona":"marine-biologist"}'
 
     curl -s http://localhost:8080/api/reports/overview
 
@@ -1218,7 +1585,7 @@ reads), limited by ?limit= and capped at 10000 documents:
 
 ## Works for me :)
 
-Cold machine to a fully checked installation, four lines. Paste them one after another in the
+Cold machine to a fully checked installation, three blocks. Paste them one after another in the
 project root; only the last one takes a while.
 
     # 1  free the port, then build the jar and start it in the background
@@ -1228,25 +1595,50 @@ project root; only the last one takes a while.
     # 2  wait for the port instead of guessing a sleep: health answers when it is ready
     until curl -sf http://localhost:8080/api/health > /dev/null; do sleep 1; done
 
-    # 3  personas, then the sample documents, then every pipeline twice: PASS or FAIL, then the
-    #    same calls printed in full. Each one needs the step before it, so they run chained.
-    bash scripts/import-personas.sh && bash scripts/import-samples.sh && bash scripts/verify.sh && bash scripts/test.sh
+    # 3  every script, in the order they depend on each other: the personas, then the sample
+    #    documents, then the whole pipeline twice, then the seventeen sample pipelines on their own
+    bash scripts/import-personas.sh \
+      && bash scripts/import-samples.sh \
+      && bash scripts/verify.sh \
+      && bash scripts/test-pipelines.sh \
+      && bash scripts/test.sh
+
+The five scripts, what each one does and what it takes:
+
+| Script | What it does | Arguments and variables |
+| --- | --- | --- |
+| scripts/import-personas.sh | imports a persona export and prints the registry | the file (the shipped sample by default), then the base URL |
+| scripts/import-samples.sh | loads the 27 documents, the 36,937 quotes and the persona export | the base URL, then a source index name for the documents |
+| scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
+| scripts/test-pipelines.sh | the seventeen sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
+| scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |
+
+Each one is self-contained, so any of them can be run on its own against a service that already
+has its data:
+
+    # the ones that take arguments, against your own host, core, topic and file
+    bash scripts/import-personas.sh ~/personas.json http://host:8080
+    bash scripts/import-samples.sh http://host:8080 knowledge_source_mine
+    bash scripts/verify.sh http://host:8080 mycore
+    bash scripts/test.sh http://host:8080 mycore
+    bash scripts/test-pipelines.sh http://host:8080
+
+    # the query and the per-request limit of each check
+    VERIFY_QUERY="risk" VERIFY_TIMEOUT=300 bash scripts/verify.sh
+    TEST_QUERY="risk" TEST_TIMEOUT=300 bash scripts/test.sh
+    PIPELINE_QUERY="risk" PIPELINE_TIMEOUT=300 bash scripts/test-pipelines.sh
 
 Three things are worth knowing while it runs:
 
 - **tactical.log is the place to look if it never comes up.** A run that stops early is almost
   always ollama not serving, no cluster answering on 9200, or a build that failed and left no jar
   to start; all three are in that file.
-- **-DskipTests skips the Maven tests, not the pipelines.** scripts/verify.sh and scripts/test.sh
-  are the real check, and they run against the live service.
+- **-DskipTests skips the Maven tests, not the pipelines.** scripts/verify.sh,
+  scripts/test-pipelines.sh and scripts/test.sh are the real check, and they run against the live
+  service.
 - **The order matters.** Personas and samples come before verify, because the ingest and search
-  pipelines have nothing to find on an empty cluster, and verify and test run one after the other
-  because both build the same core.
-
-VERIFY_QUERY picks the topic the checks search for, so the same sequence works on your own data:
-
-    VERIFY_QUERY="risk" bash scripts/verify.sh
-    TEST_QUERY="risk" TEST_TIMEOUT=300 bash scripts/test.sh
+  pipelines have nothing to find on an empty cluster; test-pipelines and test run last, because
+  both read the core verify built.
 
 To watch the service in the foreground instead, replace line 1 with mvn spring-boot:run, wait for
 the "Started TacticalCoreApplication" line, and run line 3 in a second terminal. Stop the service

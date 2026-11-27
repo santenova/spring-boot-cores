@@ -34,22 +34,27 @@ public class OllamaClient {
     }
 
     private final TacticalProperties props;
+    private final LlmEndpoints endpoints;
     private final ObjectMapper mapper;
+    private final TokenUsage usage;
     private final HttpClient http;
 
-    /** Builds the client with the configured connect timeout. */
-    public OllamaClient(TacticalProperties props, ObjectMapper mapper) {
+    /** Builds the client with the configured connect timeout and the endpoint index it reads. */
+    public OllamaClient(TacticalProperties props, LlmEndpoints endpoints, ObjectMapper mapper,
+                        TokenUsage usage) {
         this.props = props;
+        this.endpoints = endpoints;
         this.mapper = mapper;
+        this.usage = usage;
         Duration connect = props.ollama().connectTimeout() == null
                 ? Duration.ofSeconds(5)
                 : props.ollama().connectTimeout();
         this.http = HttpClient.newBuilder().connectTimeout(connect).build();
     }
 
-    /** Base URL of the OpenAI-compatible host, without a trailing slash. */
+    /** Base URL of the active endpoint, without a trailing slash. */
     private String base() {
-        return props.ollama().baseUrl().replaceAll("/+$", "");
+        return endpoints.active().baseUrl().replaceAll("/+$", "");
     }
 
     /** Per-request timeout, generous by default because a local model can be slow. */
@@ -59,19 +64,39 @@ public class OllamaClient {
 
     /** A request builder with the JSON accept header and the bearer token already set. */
     private HttpRequest.Builder request(String path) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base() + path))
+        return request(endpoints.active(), path);
+    }
+
+    /** The same builder for a named endpoint, so a call can reach a host that is not active. */
+    private HttpRequest.Builder request(LlmEndpoints.LlmEndpoint endpoint, String path) {
+        HttpRequest.Builder builder = HttpRequest
+                .newBuilder(URI.create(endpoint.baseUrl().replaceAll("/+$", "") + path))
                 .timeout(readTimeout())
                 .header("Accept", "application/json");
-        String key = props.ollama().apiKey();
+        String key = endpoint.apiKey();
         if (key != null && !key.isBlank()) {
             builder.header("Authorization", "Bearer " + key);
         }
         return builder;
     }
 
+    /** The chat model the active endpoint serves, used by a call that names none. */
+    public String chatModel() {
+        return endpoints.active().chatModel();
+    }
+
     /** Model ids the host serves, read from the OpenAI models endpoint. */
     public List<String> listModels() {
-        JsonNode json = send("GET", "/models", null);
+        return modelNames(send("GET", "/models", null));
+    }
+
+    /** Model ids one named endpoint serves, whoever is active: the benchmark reads each host. */
+    public List<String> listModels(LlmEndpoints.LlmEndpoint endpoint) {
+        return modelNames(send(endpoint, "GET", "/models", null));
+    }
+
+    /** The ids of a models answer, in the order the host listed them. */
+    private static List<String> modelNames(JsonNode json) {
         List<String> names = new ArrayList<>();
         for (JsonNode item : json.path("data")) {
             String id = item.path("id").asText("");
@@ -84,15 +109,45 @@ public class OllamaClient {
 
     /** One vector for one text; a missing vector is an error, not an empty result. */
     public double[] embed(String text) {
+        String model = endpoints.active().embeddingModel();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", props.ollama().embeddingModel());
+        body.put("model", model);
         body.put("input", text);
+        long started = System.nanoTime();
         JsonNode json = send("POST", "/embeddings", body);
         JsonNode vector = json.path("data").path(0).path("embedding");
         if (!vector.isArray() || vector.isEmpty()) {
             throw new ApiException(502, "The embedding host returned no vector - is "
-                    + props.ollama().embeddingModel() + " pulled?");
+                    + model + " pulled?");
         }
+        LlmEndpoints.LlmEndpoint active = endpoints.active();
+        usage.record("embed", active.id(), model, text,
+                json.path("usage").path("prompt_tokens").asInt(0),
+                0, (System.nanoTime() - started) / 1_000_000L);
+        double[] values = new double[vector.size()];
+        for (int i = 0; i < vector.size(); i++) {
+            values[i] = vector.get(i).asDouble();
+        }
+        return values;
+    }
+
+    /**
+     * One vector from a named endpoint and model, whatever is active: the embedding benchmark
+     * compares the hosts of the index, so it must be able to call the ones that are not active.
+     */
+    public double[] embed(String text, LlmEndpoints.LlmEndpoint endpoint, String model) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", model);
+        body.put("input", text);
+        long started = System.nanoTime();
+        JsonNode json = send(endpoint, "POST", "/embeddings", body);
+        JsonNode vector = json.path("data").path(0).path("embedding");
+        if (!vector.isArray() || vector.isEmpty()) {
+            throw new ApiException(502, "The host returned no vector for " + model + " - is it pulled?");
+        }
+        usage.record("embed", endpoint.id(), model, text,
+                json.path("usage").path("prompt_tokens").asInt(0),
+                0, (System.nanoTime() - started) / 1_000_000L);
         double[] values = new double[vector.size()];
         for (int i = 0; i < vector.size(); i++) {
             values[i] = vector.get(i).asDouble();
@@ -109,7 +164,13 @@ public class OllamaClient {
         if (jsonMode) {
             body.put("response_format", Map.of("type", "json_object"));
         }
+        long started = System.nanoTime();
         JsonNode json = send("POST", "/chat/completions", body);
+        LlmEndpoints.LlmEndpoint active = endpoints.active();
+        usage.record("chat", active.id(), model, userPrompt(messages),
+                json.path("usage").path("prompt_tokens").asInt(0),
+                json.path("usage").path("completion_tokens").asInt(0),
+                (System.nanoTime() - started) / 1_000_000L);
         String content = json.path("choices").path(0).path("message").path("content").asText("");
         if (content.isBlank()) {
             throw new ApiException(502, "The model returned an empty answer");
@@ -126,6 +187,9 @@ public class OllamaClient {
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", true);
+        // the host reports the token counts of a streamed answer only when asked for them
+        body.put("stream_options", Map.of("include_usage", true));
+        long started = System.nanoTime();
         HttpRequest request = request("/chat/completions")
                 .header("Accept", "text/event-stream")
                 .header("Content-Type", "application/json")
@@ -135,6 +199,7 @@ public class OllamaClient {
 
         StringBuilder answer = new StringBuilder();
         AtomicInteger tokens = new AtomicInteger();
+        AtomicInteger promptTokens = new AtomicInteger();
         try {
             HttpResponse<Stream<String>> response = http.send(request, HttpResponse.BodyHandlers.ofLines());
             if (response.statusCode() >= 300) {
@@ -162,6 +227,10 @@ public class OllamaClient {
                     if (reported > 0) {
                         tokens.set(reported);
                     }
+                    int promptReported = chunk.path("usage").path("prompt_tokens").asInt(0);
+                    if (promptReported > 0) {
+                        promptTokens.set(promptReported);
+                    }
                 }
             }
         } catch (IOException error) {
@@ -172,12 +241,31 @@ public class OllamaClient {
         }
         String text = answer.toString();
         int count = tokens.get() > 0 ? tokens.get() : text.split("\\s+").length;
+        LlmEndpoints.LlmEndpoint active = endpoints.active();
+        usage.record("chat.stream", active.id(), model, userPrompt(messages), promptTokens.get(), count,
+                (System.nanoTime() - started) / 1_000_000L);
         return new ChatStream(text, count);
+    }
+
+    /** The user's own words of a message list: the last user turn is what the call was asked. */
+    private static String userPrompt(List<Map<String, String>> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Map<String, String> message = messages.get(i);
+            if ("user".equals(message.get("role"))) {
+                return message.get("content");
+            }
+        }
+        return "";
     }
 
     /** The shared non-streaming path: status check, readable failure, parsed body. */
     private JsonNode send(String method, String path, Object body) {
-        HttpRequest.Builder builder = request(path)
+        return send(endpoints.active(), method, path, body);
+    }
+
+    /** The same path against a named endpoint, for the calls that compare hosts. */
+    private JsonNode send(LlmEndpoints.LlmEndpoint endpoint, String method, String path, Object body) {
+        HttpRequest.Builder builder = request(endpoint, path)
                 .method(method, body == null
                         ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(write(body), StandardCharsets.UTF_8));
@@ -199,7 +287,8 @@ public class OllamaClient {
             }
             return json;
         } catch (IOException error) {
-            throw new ApiException(502, "Model host unreachable at " + base() + ": " + error.getMessage());
+            throw new ApiException(502, "Model host unreachable at " + endpoint.baseUrl() + ": "
+                    + error.getMessage());
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new ApiException(502, "The model call was interrupted");

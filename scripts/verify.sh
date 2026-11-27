@@ -8,7 +8,7 @@
 #
 #   scripts/verify.sh                                  # http://localhost:8080, core "verify"
 #   scripts/verify.sh http://host:8080 mycore
-#   VERIFY_QUERY="cleaning oceans from plastic pollution" scripts/verify.sh
+#   VERIFY_QUERY="microplastics in marine food webs and marine conservation" scripts/verify.sh
 #
 # Every pipeline prints PASS or FAIL with its HTTP status, and a failure echoes the cluster's
 # own error message underneath. The run stops at once when the service does not answer at all,
@@ -18,7 +18,7 @@ set -u
 BASE="${1:-http://localhost:8080}"
 BASE="${BASE%/}"
 CORE="${2:-verify}"
-QUERY="${VERIFY_QUERY:-cleaning oceans from plastic pollution}"
+QUERY="${VERIFY_QUERY:-microplastics in marine food webs and marine conservation}"
 TIMEOUT="${VERIFY_TIMEOUT:-180}"
 CORE_INDEX="knowledge_core_$CORE"
 TMP="$(mktemp -d)"
@@ -136,24 +136,35 @@ if ! curl -o "$TMP/preflight.out" "$BASE/api/health"; then
 fi
 printf '  PASS  %-16s %s/api/health\n' "preflight" "$BASE"
 
-say "1  Installation - the service and both dependencies"
+say "1  Installation - the service, both dependencies, and the LLM endpoint index"
 get health /api/health
 get models /api/models
+get llm-endpoints /api/llm/endpoints
+expect llm-ollama "$TMP/llm-endpoints.out" '"id":"ollama"' "the local ollama host is in the endpoint index"
+expect llm-openai "$TMP/llm-endpoints.out" '"id":"openai"' "the openai host is in the endpoint index"
+expect llm-active "$TMP/llm-endpoints.out" '"active":"ollama"' "ollama is the active endpoint"
+post llm-define /api/llm/endpoints '{"id":"local-test","label":"Local test","baseUrl":"http://localhost:11434/v1","chatModel":"llama3:latest","embeddingModel":"nomic-embed-text"}'
+post llm-activate /api/llm/endpoints/ollama/activate '{}'
+del llm-delete /api/llm/endpoints/local-test
+# every embedding model of the index timed on one probe: the fastest is reported first
+post llm-embed-benchmark /api/llm/embeddings/benchmark '{"runs":1}'
+expect llm-embed-fastest "$TMP/llm-embed-benchmark.out" '"fastest"' "the benchmark reports the fastest embedding model"
 
-say "2  Personas - import the export, define one inline, read and remove it"
+say "2  Personas - import the export, then define the Marine Biologist every call below names"
 post personas-import /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'
 get personas /api/personas
 expect personas-index "$TMP/personas-import.out" 'knowledge_personas' "the personas were written to the persona index"
-get persona /api/personas/magician
-post persona-create /api/personas '{"name":"Reviewer","instructions":"List the three weakest points of the proposal.","tone":"Blunt"}'
+post persona-marine /api/personas '{"name":"Marine Biologist","instructions":"You are a marine biologist. Answer from field evidence, name the species and the depth range, and keep it to three short paragraphs.","tone":"Precise","category":"science","expertise_areas":["Marine Biology","Marine ecosystems and their conservation"]}'
+get persona-marine-created /api/personas/marine-biologist
+post persona-create /api/personas '{"name":"Reviewer","instructions":"List the three weakest points of the microplastic monitoring plan.","tone":"Blunt"}'
 get persona-created /api/personas/reviewer
 del persona-delete /api/personas/reviewer
 
 say "3  Chat - one complete answer, then a streamed one, each with and without a persona"
-post chat /api/chat '{"prompt":"Reply with the single word: ready"}'
-post chat-persona /api/chat '{"prompt":"Reply with the single word: ready","persona":"magician"}'
+post chat /api/chat '{"prompt":"Name one species that ingests microplastics, in one word."}'
+post chat-persona /api/chat '{"prompt":"Name one species that ingests microplastics, in one word.","persona":"marine-biologist"}'
 code=$(curl -sS -N -o "$TMP/stream.out" -w '%{http_code}' -X POST "$BASE/api/chat/stream" \
-  -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence."}')
+  -H 'Content-Type: application/json' -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web."}')
 check stream "$code" "/api/chat/stream"
 if grep -q '"done":true' "$TMP/stream.out" 2>/dev/null; then
   pass=$((pass + 1))
@@ -164,9 +175,9 @@ else
   printf '  FAIL  %-16s no done frame in the stream\n' "stream frames"
 fi
 code=$(curl -sS -N -o "$TMP/stream-persona.out" -w '%{http_code}' -X POST "$BASE/api/chat/stream" \
-  -H 'Content-Type: application/json' -d '{"prompt":"Say hello in one short sentence.","persona":"angel"}')
-check stream-persona "$code" "/api/chat/stream with persona angel"
-if grep -q '"persona":"angel"' "$TMP/stream-persona.out" 2>/dev/null; then
+  -H 'Content-Type: application/json' -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web.","persona":"marine-biologist"}')
+check stream-persona "$code" "/api/chat/stream with persona marine-biologist"
+if grep -q '"persona":"marine-biologist"' "$TMP/stream-persona.out" 2>/dev/null; then
   pass=$((pass + 1))
   printf '  PASS  %-16s the done frame names the persona\n' "stream persona"
 else
@@ -175,11 +186,61 @@ else
   printf '  FAIL  %-16s the done frame did not name the persona\n' "stream persona"
 fi
 
+say "3a Conversations - several user turns in one body, then a follow-up appended to the thread"
+# A body carrying several turns is stored in the order it was sent and only the last user turn is
+# answered, so the reply lands as one more assistant turn behind the ones that came in.
+post conv-create /api/chat/conversation '{"persona":"marine-biologist","metadata":{"topic":"microplastics"},"messages":[{"role":"user","content":"Which species are most exposed to microplastics in the North Sea?"},{"role":"assistant","content":"Filter feeders take particles up directly: mussels, lugworms and copepods carry the highest body burdens."},{"role":"user","content":"How deep does that exposure reach?"},{"role":"user","content":"And what would you measure first on a survey?"}]}'
+expect conv-object "$TMP/conv-create.out" '"object":"conversation"' "the answer is an OpenAI shaped conversation"
+expect conv-persona "$TMP/conv-create.out" '"persona":"marine-biologist"' "the voice the body named framed the answer"
+# one assistant turn came in the body and one more was answered, so the stored thread holds two
+if [ "$(grep -o '"role":"assistant"' "$TMP/conv-create.out" | wc -l)" -ge 2 ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "conv-answered" "the last user turn was answered and appended"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED conv-answered"
+  printf '  FAIL  %-16s %s\n' "conv-answered" "no answer was appended to the thread"
+  sed -n '1,6p' "$TMP/conv-create.out" 2>/dev/null | sed 's/^/          /'
+fi
+CONV=$(grep -o '"id":"conv_[^"]*"' "$TMP/conv-create.out" | cut -d'"' -f4)
+if [ -n "$CONV" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "conv-id" "id $CONV"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED conv-id"
+  printf '  FAIL  %-16s no conv_ id in the answer\n' "conv-id"
+fi
+get conv-read "/api/chat/conversation/$CONV"
+expect conv-thread "$TMP/conv-read.out" 'North Sea' "every turn of the body was stored, in the order it was sent"
+# a follow-up carries the new turn alone: it is appended, and the turns before it stay
+post conv-append "/api/chat/conversation/$CONV" '{"messages":[{"role":"user","content":"Which of those measurements is the cheapest?"}]}'
+get conv-read2 "/api/chat/conversation/$CONV"
+expect conv-append-kept "$TMP/conv-read2.out" 'North Sea' "the earlier turns are still in the thread after the follow-up"
+expect conv-append-new "$TMP/conv-read2.out" 'cheapest' "the follow-up turn was appended to the same thread"
+del conv-delete "/api/chat/conversation/$CONV"
+
 say "3b Text transforms - correction, translation, improvement and variation"
 get text-modes /api/text/modes
-post text-correct /api/text/transform '{"text":"their going too the market tommorow","mode":"correct"}'
-post text-translate /api/text/transform '{"text":"The report is ready.","mode":"translate","target":"German"}'
-post text-variation /api/text/transform '{"text":"The report is ready.","mode":"variation","count":3,"tone":"formal"}'
+post text-correct /api/text/transform '{"text":"their going too survey the reef tommorow","mode":"correct"}'
+post text-translate /api/text/transform '{"text":"The microplastic survey covers twelve beaches in the marine protected area.","mode":"translate","target":"German"}'
+post text-variation /api/text/transform '{"text":"Microplastic concentrations are highest inside the marine protected area.","mode":"variation","count":3,"tone":"formal"}'
+# a named pass runs on its own, and the answer says which one it ran
+post text-bias /api/text/transform '{"text":"The survey relies on manpower to cover the reef.","mode":"correct","focus":"bias"}'
+expect text-bias-named "$TMP/text-bias.out" '"focus":"bias"' "the answer names the pass it ran"
+post text-seo /api/text/transform '{"text":"Our survey covers twelve beaches.","mode":"improve","focus":"seo","keywords":"microplastics, marine conservation"}'
+# a focus the mode does not carry is refused with the list of the ones it does
+code=$(curl -sS -o "$TMP/text-focus-refused.out" -w '%{http_code}' -X POST "$BASE/api/text/transform" \
+  -H 'Content-Type: application/json' -d '{"text":"Hello","mode":"correct","focus":"nonsense"}')
+if [ "$code" = "400" ]; then
+  pass=$((pass + 1))
+  printf '  PASS  %-16s %s\n' "text-focus-refused" "an unknown focus is refused (HTTP 400)"
+else
+  fail=$((fail + 1))
+  FAILED="$FAILED text-focus-refused"
+  printf '  FAIL  %-16s %s (HTTP %s)\n' "text-focus-refused" "expected 400 for an unknown focus" "$code"
+  sed -n '1,6p' "$TMP/text-focus-refused.out" 2>/dev/null | sed 's/^/          /'
+fi
 # translate with no target is refused with the list of modes instead of guessing a language
 code=$(curl -sS -o "$TMP/text-refused.out" -w '%{http_code}' -X POST "$BASE/api/text/transform" \
   -H 'Content-Type: application/json' -d '{"text":"Hello","mode":"translate"}')
@@ -195,8 +256,10 @@ fi
 
 say "3c Prompt enhancement - one rough prompt rewritten, and a blank one refused"
 get prompt-styles /api/prompt/styles
-post prompt-enhance /api/prompt/enhance '{"prompt":"write about our new pricing","style":"detailed","audience":"the sales team"}'
+post prompt-enhance /api/prompt/enhance '{"prompt":"write about our microplastic monitoring programme","style":"detailed","audience":"the marine conservation board"}'
 expect prompt-rewritten "$TMP/prompt-enhance.out" '"prompt"' "the answer carries a rewritten prompt"
+post prompt-expand /api/prompt/expand '{"prompt":"microplastics in the North Sea","audience":"the marine conservation board"}'
+expect prompt-expanded "$TMP/prompt-expand.out" '"expanded"' "the answer carries the expanded prompt"
 # a blank prompt is refused rather than sent to the model
 code=$(curl -sS -o "$TMP/prompt-refused.out" -w '%{http_code}' -X POST "$BASE/api/prompt/enhance" \
   -H 'Content-Type: application/json' -d '{"prompt":""}')
@@ -211,7 +274,7 @@ else
 fi
 
 say "3d Persona routing - which imported persona should answer this prompt"
-post persona-route /api/personas/route '{"prompt":"what are the risks of shipping on friday?"}'
+post persona-route /api/personas/route '{"prompt":"which marine species take up microplastics fastest?"}'
 # the route names an imported persona and answers the prompt in its voice
 expect persona-route-id "$TMP/persona-route.out" '"persona":"' "the answer names the persona it chose"
 expect persona-route-vector "$TMP/persona-route.out" 'vector similarity' "the persona was chosen by vector similarity to the persona index"
@@ -231,12 +294,19 @@ else
 fi
 
 say "3e Solution - the task sharpened, its expertise areas ranked, then the solution"
-post solution /api/solution '{"task":"our checkout conversion dropped 12% after the redesign","style":"detailed","top":5}'
+post solution /api/solution '{"task":"design a monitoring plan for microplastic concentrations inside a marine protected area","style":"detailed","top":5}'
 expect solution-enhanced "$TMP/solution.out" '"enhanced"' "the task came back sharpened"
 expect solution-areas "$TMP/solution.out" '"expertise_areas"' "the expertise areas are ranked in the answer"
 expect solution-personas "$TMP/solution.out" '"personas"' "the personas behind the areas are in the answer"
 expect solution-answer "$TMP/solution.out" '"solution":"' "the solution itself is in the answer"
-expect solution-trace "$TMP/solution.out" '"steps"' "the pipeline trace comes back with it"
+expect solution-agenda "$TMP/solution.out" '"agenda":\[' "the ten point agenda comes back with it"
+# token accounting: every model call this run made is in the usage log
+get usage /api/llm/usage
+expect usage-calls "$TMP/usage.out" '"calls"' "the usage log counts the model calls of the run"
+expect usage-tokens "$TMP/usage.out" '"total_tokens"' "the input and output tokens are summed"
+expect usage-models "$TMP/usage.out" '"models"' "the per-model breakdown comes back too"
+expect usage-prompt "$TMP/usage.out" '"prompt":"' "each call is logged with the user prompt it was made with"
+absent solution-trace "$TMP/solution.out" '"steps"' "the run trace is left out of the answer"
 # a blank task is refused rather than sent to the model
 code=$(curl -sS -o "$TMP/solution-refused.out" -w '%{http_code}' -X POST "$BASE/api/solution" \
   -H 'Content-Type: application/json' -d '{"task":""}')
@@ -474,7 +544,7 @@ if have documents.ndjson; then
   code=$(curl -o "$TMP/sample-ndjson.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_documents" \
     -F "file=@$SAMPLES/documents.ndjson")
   check sample-ndjson "$code" "/api/ingest/file (documents.ndjson)"
-  expect sample-ndjson-count "$TMP/sample-ndjson.out" '"indexed":24' "all 24 NDJSON documents indexed"
+  expect sample-ndjson-count "$TMP/sample-ndjson.out" '"indexed":27' "all 27 NDJSON documents indexed"
   expect sample-ndjson-index "$TMP/sample-ndjson.out" '"index":"knowledge_file_verify_documents"' "the index is knowledge_file_verify_documents"
 else
   skip sample-ndjson "no $SAMPLES/documents.ndjson"
@@ -542,7 +612,7 @@ else
   sed -n '1,6p' "$TMP/http-refused.out" 2>/dev/null | sed 's/^/          /'
 fi
 
-say "12 Pipelines - seeded, listed, read, built from a component, run, updated, deleted"
+say "12 Pipelines - seeded, listed, read, run, built from a component, updated, deleted"
 get pipeline-list /api/pipeline
 expect pipeline-seeded "$TMP/pipeline-list.out" '"hybrid-cited-answer"' "the sample pipelines are stored"
 expect pipeline-seeded-more "$TMP/pipeline-list.out" '"full-audit"' "the ten test samples are stored too"
@@ -551,6 +621,10 @@ expect pipeline-component-key "$TMP/pipeline-components.out" '"key":"search.hybr
 expect pipeline-component-endpoint "$TMP/pipeline-components.out" '"endpoint":"POST /api/search"' "each component names the endpoint it mirrors"
 get pipeline-one /api/pipeline/hybrid-cited-answer
 expect pipeline-steps "$TMP/pipeline-one.out" '"steps"' "one pipeline comes back as its whole JSON definition"
+# the seeded embedding-benchmark pipeline: every embedding model of the endpoint index timed
+post pipeline-embedding /api/pipeline/embedding-benchmark/run "{\"query\":\"$QUERY\"}"
+expect pipeline-embedding-ok "$TMP/pipeline-embedding.out" '"ok":true' "the embedding-benchmark pipeline ran"
+expect pipeline-embedding-fastest "$TMP/pipeline-embedding.out" '"fastest"' "it names the fastest embedding model"
 post pipeline-create /api/pipeline '{"name":"Verify pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":3}]}'
 expect pipeline-created "$TMP/pipeline-create.out" '"id":"verify-pipeline"' "the id was slugged from the name"
 post pipeline-add /api/pipeline/verify-pipeline/steps '{"component":"llm.brief"}'
@@ -567,7 +641,7 @@ get pipeline-after /api/pipeline
 absent pipeline-gone "$TMP/pipeline-after.out" 'verify-pipeline' "the deleted pipeline is gone from the list"
 
 say "13 RAG chat - search, resolve and answer in one call, as a persona"
-post rag-chat /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"],\"persona\":\"magician\"}"
+post rag-chat /api/rag/chat "{\"query\":\"$QUERY\",\"mode\":\"hybrid\",\"k\":5,\"cores\":[\"$CORE_INDEX\"],\"persona\":\"marine-biologist\"}"
 
 say "13b S3 profiles - the tenant registry the import reads"
 get s3-profiles /api/ingest/s3/profiles

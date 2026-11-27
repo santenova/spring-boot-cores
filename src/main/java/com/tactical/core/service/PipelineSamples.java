@@ -36,7 +36,20 @@ public final class PipelineSamples {
         out.add(executiveSummary());
         out.add(questionSet());
         out.add(fullAudit());
+        out.add(embeddingBenchmark());
         return out;
+    }
+
+    /** The embedding models of every LLM endpoint timed on one probe: which one answers fastest. */
+    private static Map<String, Object> embeddingBenchmark() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> probe = step("s1", "embedding");
+        probe.put("runs", 2);
+        steps.add(probe);
+        return pipeline("embedding-benchmark", "Embedding benchmark",
+                "Every embedding model of the LLM endpoint index embedded on one probe, each timed: "
+                        + "the fastest model first, with its width in dimensions.",
+                List.of("embeddings", "performance", "models"), steps);
     }
 
     /** One hybrid search, then a cited answer over the originals it found. */

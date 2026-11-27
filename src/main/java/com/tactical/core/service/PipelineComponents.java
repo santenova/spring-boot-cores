@@ -41,6 +41,10 @@ public final class PipelineComponents {
         out.add(component("tags.counts", "Tag counts", "The tags in scope with how many documents carry each",
                 "POST", "/api/search/tags", List.of("cores"),
                 steps(step("tagCounts", Map.of()))));
+        out.add(component("embedding.benchmark", "Embedding benchmark",
+                "Every embedding model of the LLM endpoint index timed on one probe, fastest first",
+                "POST", "/api/llm/embeddings/benchmark", List.of("text", "runs", "models", "activate"),
+                steps(step("embedding", Map.of("runs", 2)))));
         out.add(component("rag.synthesize", "Cited answer", "An answer over the originals behind the hits before it",
                 "POST", "/api/rag/synthesize", List.of("limit", "persona", "model"),
                 steps(step("rag", Map.of("limit", 8)))));

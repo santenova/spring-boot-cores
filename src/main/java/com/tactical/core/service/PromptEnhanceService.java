@@ -32,6 +32,13 @@ public class PromptEnhanceService {
             Keep every fact the original carries, invent no names, numbers or sources, and never add
             an instruction about the subject the prompt is about.""";
 
+    /** The instruction of /api/prompt/expand: a fragment in, a complete brief out. */
+    private static final String EXPAND = "Rewrite the prompt as a complete brief a model can act "
+            + "on first time: the role to take, the context and the material it needs, what to do "
+            + "step by step, the constraints and the edge cases, and the exact format of the answer. "
+            + "Keep the intent and every fact of the original, invent nothing, and turn a fragment "
+            + "into a task a model can start on.";
+
     private final OllamaClient ollama;
     private final TacticalProperties props;
     private final ObjectMapper mapper;
@@ -96,10 +103,45 @@ public class PromptEnhanceService {
                 model, System.currentTimeMillis() - started);
     }
 
+    /**
+     * One expansion: the shortest prompt a caller has, turned into a complete brief. It is the
+     * detailed rewrite under its own name, so a client that only wants expansion names no style;
+     * prompt is required, audience and model are optional, and a blank prompt is refused.
+     */
+    public PromptResult expand(PromptRequest request) {
+        String prompt = request == null ? null : request.prompt();
+        if (prompt == null || prompt.isBlank()) {
+            throw new ApiException(400, "Send the prompt to expand");
+        }
+        String model = request.model() == null || request.model().isBlank()
+                ? props.ollama().chatModel()
+                : request.model();
+        String instruction = EXPAND;
+        if (request.audience() != null && !request.audience().isBlank()) {
+            instruction = instruction + " The answer the prompt will produce is for "
+                    + request.audience().trim() + ".";
+        }
+        long started = System.currentTimeMillis();
+        String answer = ollama.chat(messagesWith(instruction, prompt), model, true);
+        JsonNode json = parse(answer);
+        String expanded = json == null ? "" : json.path("prompt").asText("").trim();
+        if (expanded.isBlank()) {
+            // Prose instead of JSON: the answer itself is the expansion
+            expanded = answer.trim();
+        }
+        return new PromptResult("expanded", expanded, values(json, "improvements"),
+                model, System.currentTimeMillis() - started);
+    }
+
     /** The system directive plus the one instruction that makes the style. */
     private List<Map<String, String>> messages(String style, String prompt, String audience) {
+        return messagesWith(instruction(style, audience), prompt);
+    }
+
+    /** The system directive plus one instruction already written, and the prompt as the user turn. */
+    private List<Map<String, String>> messagesWith(String instruction, String prompt) {
         List<Map<String, String>> messages = new ArrayList<>();
-        messages.add(entry("system", SYSTEM + "\n\n" + instruction(style, audience)));
+        messages.add(entry("system", SYSTEM + "\n\n" + instruction));
         messages.add(entry("user", prompt));
         return messages;
     }

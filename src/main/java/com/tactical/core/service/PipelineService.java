@@ -29,7 +29,7 @@ public class PipelineService {
 
     /** The step types the runner executes; anything else is refused before it is stored. */
     public static final Set<String> STEP_TYPES =
-            Set.of("search", "tagCounts", "rag", "llm", "enhance", "expertise");
+            Set.of("search", "tagCounts", "rag", "llm", "enhance", "expertise", "embedding");
 
     /** The three retrieval modes a search step may name. */
     private static final Set<String> MODES = Set.of("text", "knn", "hybrid");

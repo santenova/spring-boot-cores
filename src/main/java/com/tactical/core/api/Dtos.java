@@ -23,6 +23,21 @@ public final class Dtos {
     public record ChatRequest(String prompt, List<Message> messages, String model, String persona) {
     }
 
+    /** One stored turn of a conversation: its role, and the text or content parts it carries. */
+    public record ConversationTurn(String role, Object content) {
+    }
+
+    /**
+     * A conversation body. metadata is the map a client hangs its own keys on, messages are the
+     * turns to store, and items is the OpenAI spelling of the same list. persona names the voice
+     * outright; without it the last user message is routed to one. model overrides the configured
+     * chat model for this turn, and reply=false stores the turns without answering them.
+     */
+    public record ConversationRequest(Map<String, Object> metadata,
+                                      @JsonAlias("items") List<ConversationTurn> messages,
+                                      String persona, String model, Boolean reply) {
+    }
+
     /**
      * One search. mode is text, knn or hybrid; k caps the hits, cores narrows the indices and
      * tags turns the call into the tag-scoped kNN search.
@@ -141,12 +156,14 @@ public final class Dtos {
     }
 
     /** One text transform: the text, which pass to run, and the options that pass needs. */
-    public record TextRequest(String text, String mode, String target, String tone, Integer count, String model) {
+    public record TextRequest(String text, String mode, String focus, String target, String tone,
+                              Integer count, String audience, String format, String keywords,
+                              String model) {
     }
 
     /** The transformed text, any alternatives, the model's notes, the model and the elapsed time. */
-    public record TextResult(String mode, String text, List<String> alternatives, List<String> notes,
-                             String model, long timeMs) {
+    public record TextResult(String mode, String focus, String text, List<String> alternatives,
+                             List<String> notes, String model, long timeMs) {
     }
 
     /** One prompt to sharpen: the rough prompt, a style, and who its answer is for. */
@@ -182,13 +199,12 @@ public final class Dtos {
 
     /**
      * A task solved as one pipeline: the task, its enhancement, the expertise areas ranked against
-     * it, the personas behind them, the solution itself, and the trace of the run that produced it
-     * (every step with its own output and time).
+     * it, the personas behind them, the solution itself and its ten point agenda. The run trace is
+     * read to fill those fields and is not part of the answer, so the JSON stays the solution.
      */
     public record SolutionResult(String task, String enhanced, String style,
                                  @JsonProperty("expertise_areas") List<SolutionArea> expertiseAreas,
                                  List<RouteCandidate> personas, String persona, String solution,
-                                 String model, long tookMs, List<Map<String, Object>> steps,
-                                 Map<String, Object> trace) {
+                                 List<String> agenda, String model, long tookMs) {
     }
 }

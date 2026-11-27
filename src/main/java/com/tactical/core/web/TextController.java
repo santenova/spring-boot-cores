@@ -23,7 +23,7 @@ public class TextController {
         this.text = text;
     }
 
-    /** The four modes, what each one does, and which of them needs a target language. */
+    /** The four modes, what each one does, which needs a target language, and every named pass. */
     @GetMapping("/modes")
     public Map<String, Object> modes() {
         List<Map<String, Object>> modes = text.sheet();
@@ -31,8 +31,10 @@ public class TextController {
     }
 
     /**
-     * One transform. Body: text (required), mode (correct, translate, improve, variation),
-     * target (a language, for translate), tone and count (for variation), optional model.
+     * One transform. Body: text (required), mode (correct, translate, improve, variation), focus
+     * (the named pass inside that mode, the mode's first when omitted), target (a language, for
+     * translate), tone and count (for variation), audience, format and keywords (for the passes
+     * that need them), optional model.
      * The answer carries the transformed text, any alternatives, the notes the model made,
      * the model used and the elapsed time.
      */

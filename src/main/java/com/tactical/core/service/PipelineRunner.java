@@ -46,17 +46,20 @@ public class PipelineRunner {
     private final PersonaService personas;
     private final PromptEnhanceService prompts;
     private final ExpertiseRanker ranker;
+    private final EmbeddingBenchmark embeddings;
     private final TacticalProperties props;
 
     /** Wires retrieval, synthesis, the model client, the persona registry and the tuning values. */
     public PipelineRunner(SearchService search, RagService rag, OllamaClient ollama, PersonaService personas,
-                          PromptEnhanceService prompts, ExpertiseRanker ranker, TacticalProperties props) {
+                          PromptEnhanceService prompts, ExpertiseRanker ranker, EmbeddingBenchmark embeddings,
+                          TacticalProperties props) {
         this.search = search;
         this.rag = rag;
         this.ollama = ollama;
         this.personas = personas;
         this.prompts = prompts;
         this.ranker = ranker;
+        this.embeddings = embeddings;
         this.props = props;
     }
 
@@ -191,6 +194,14 @@ public class PipelineRunner {
                 state.text = lines.toString().trim();
                 return result;
             }
+            case "embedding": {
+                Map<String, Object> result = embeddings.run(
+                        text(step.get("text")).isBlank() ? query : text(step.get("text")),
+                        number(step.get("runs")), strings(step.get("models")),
+                        Boolean.TRUE.equals(step.get("activate")));
+                state.text = fastestLine(result);
+                return result;
+            }
             case "llm": {
                 // persona auto (or {{persona}}) speaks as the top-ranked persona of the expertise
                 // step before it, which is how a solution is written in the voice that fits it
@@ -253,6 +264,16 @@ public class PipelineRunner {
         return out.toString();
     }
 
+    /** The fastest model of a benchmark as one line, so a later prompt can quote which one won. */
+    private static String fastestLine(Map<String, Object> benchmark) {
+        Object value = benchmark.get("fastest");
+        if (!(value instanceof Map<?, ?> row)) {
+            return "no embedding model answered";
+        }
+        return row.get("endpoint") + " / " + row.get("model") + " - " + row.get("ms") + " ms, "
+                + row.get("dims") + " dims";
+    }
+
     /** One short line per step, so the result JSON reads without expanding every output. */
     private static String summary(Object output) {
         if (output instanceof SearchResult result) {
@@ -266,6 +287,10 @@ public class PipelineRunner {
         }
         if (output instanceof ExpertiseRanker.Rank rank) {
             return rank.areas().size() + " areas, " + rank.personas().size() + " personas";
+        }
+        if (output instanceof Map<?, ?> map && map.containsKey("fastest")) {
+            Object rows = map.get("models");
+            return rows instanceof List<?> list ? list.size() + " models timed" : "embedding benchmark";
         }
         if (output instanceof List<?> items) {
             return items.size() + " rows";
