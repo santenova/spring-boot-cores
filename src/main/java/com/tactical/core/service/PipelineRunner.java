@@ -137,6 +137,38 @@ public class PipelineRunner {
     }
 
     /**
+     * Reorders the hits on the query's own terms: a term in the title counts double, in the
+     * snippet once, and a tag equal to a term twice again, so the sources a cited answer reads
+     * are the ones that talk about the question rather than the ones a retriever ranked first.
+     * It is a lexical pass, so it costs no model call and no embedding.
+     */
+    private static List<SearchHit> rerank(List<SearchHit> hits, String query) {
+        List<String> terms = Keywords.top(query, 12);
+        Map<String, Double> scores = new LinkedHashMap<>();
+        for (SearchHit hit : hits) {
+            String title = hit.title() == null ? "" : hit.title().toLowerCase(Locale.ROOT);
+            String snippet = hit.snippet() == null ? "" : hit.snippet().toLowerCase(Locale.ROOT);
+            double score = 0;
+            for (String term : terms) {
+                if (title.contains(term)) {
+                    score += 2;
+                }
+                if (snippet.contains(term)) {
+                    score += 1;
+                }
+                if (hit.tags() != null && hit.tags().contains(term)) {
+                    score += 2;
+                }
+            }
+            scores.put(hit.index() + ":" + hit.id(), score);
+        }
+        List<SearchHit> ranked = new ArrayList<>(hits);
+        ranked.sort((a, b) -> Double.compare(scores.getOrDefault(b.index() + ":" + b.id(), 0.0),
+                scores.getOrDefault(a.index() + ":" + a.id(), 0.0)));
+        return ranked;
+    }
+
+    /**
      * One step. A search runs BM25, kNN or hybrid, and a search carrying tags becomes the
      * tag-scoped kNN; a tag count is the cluster's own aggregation; a rag step answers from the
      * hits of the search before it; an llm step is one completion over the prompt, with the
@@ -168,6 +200,23 @@ public class PipelineRunner {
                 state.tagsText = tagsText(counts);
                 state.text = state.tagsText;
                 return counts;
+            }
+            case "rerank": {
+                if (state.hits.isEmpty()) {
+                    throw new ApiException(409, "No hits from the search before this step - nothing to rerank");
+                }
+                int from = state.hits.size();
+                int keep = number(step.get("top")) == null ? 8 : Math.max(1, Math.min(number(step.get("top")), 50));
+                List<SearchHit> ranked = rerank(state.hits, query);
+                state.hits = new ArrayList<>(ranked.subList(0, Math.min(keep, ranked.size())));
+                state.hitsText = hitsText(state.hits);
+                state.text = state.hitsText;
+                Map<String, Object> order = new LinkedHashMap<>();
+                order.put("hits", state.hits);
+                order.put("kept", state.hits.size());
+                order.put("from", from);
+                order.put("note", "RERANKED ON THE QUERY'S OWN TERMS - NO MODEL CALL");
+                return order;
             }
             case "rag": {
                 if (state.hits.isEmpty()) {

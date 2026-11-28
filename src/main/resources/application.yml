@@ -101,6 +101,22 @@ tactical:
         prefix: ${S3_PREFIX:}
         path-style: ${S3_PATH_STYLE:true}
 
+  security:
+    # One key per client, sent as X-API-Key or as Authorization: Bearer. Off by default so a local
+    # run stays as it was; turn it on before the port is reachable by anyone else. While the key
+    # index is empty a request from the same machine is let through, so the first key can be made
+    # with POST /api/keys; from then on every /api call needs one.
+    enabled: ${SECURITY_ENABLED:false}
+    rate-limit-per-minute: ${SECURITY_RATE_LIMIT:120}
+    header: ${SECURITY_HEADER:X-API-Key}
+
+  budget:
+    # The daily token cap of the active endpoint. warn writes a line to the log and lets the call
+    # through, block refuses it with 429. daily-tokens 0 is no cap; one endpoint can carry its own
+    # cap over POST /api/llm/endpoints.
+    mode: ${BUDGET_MODE:warn}
+    daily-tokens: ${BUDGET_DAILY_TOKENS:0}
+
   search:
     default-top-k: 10
     max-top-k: 200

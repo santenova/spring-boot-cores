@@ -45,7 +45,7 @@ public class HelpController {
                 #
                 #   1 installation         7 insight              13 prompt enhancement
                 #   2 personas             8 RAG synthesis        14 routing and solution
-                #   3 chat                 9 ingest jobs          15 pipelines: all eighteen, one run each
+                #   3 chat                 9 ingest jobs          15 pipelines: all thirty, one run each
                 #   4 cores               10 export and report    16 url ingest
                 #   5 ingest              11 one RAG turn         17 s3 ingest
                 #   6 search              12 text transforms      18 cleanup (destructive)
@@ -152,7 +152,7 @@ public class HelpController {
                 curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"Our checkout conversion dropped 12% after the redesign.","mode":"translate","target":"German"}'
 
                 # 15 pipelines - the stored definitions and the step catalog, then one run of each of
-                # the eighteen seeded pipelines, then the lifecycle: create, add a component, run, delete
+                # the thirty seeded pipelines, then the lifecycle: create, add a component, run, delete
                 curl -s {base}/api/pipeline
                 curl -s {base}/api/pipeline/components
                 # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
@@ -191,6 +191,30 @@ public class HelpController {
                 curl -s -X POST {base}/api/pipeline/embedding-benchmark/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 # embed-then-ingest - the fastest embedding model activated, then two cores built from topics
                 curl -s -X POST {base}/api/pipeline/embed-then-ingest/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # reranked-cited-answer - a 20 hit hybrid net, reordered on the query terms, answered from the best eight
+                curl -s -X POST {base}/api/pipeline/reranked-cited-answer/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # reranked-brief - a 25 hit keyword net, reordered, then a brief over the six best
+                curl -s -X POST {base}/api/pipeline/reranked-brief/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # rerank-only - one wide search and the reorder alone: no model call, no embedding
+                curl -s -X POST {base}/api/pipeline/rerank-only/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # deep-audit - BM25, kNN, hybrid, the reranker, then a cited answer: five steps
+                curl -s -X POST {base}/api/pipeline/deep-audit/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # enhanced-brief - the query sharpened into a brief, a hybrid search, then the answer
+                curl -s -X POST {base}/api/pipeline/enhanced-brief/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # expertise-panel - the query sharpened, the expertise ranked, then a critique in that voice
+                curl -s -X POST {base}/api/pipeline/expertise-panel/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # tag-questions - tag counts, a search inside the tag path, then five questions, as JSON
+                curl -s -X POST {base}/api/pipeline/tag-questions/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # risk-register - every risk with a severity, its evidence and a mitigation, as JSON
+                curl -s -X POST {base}/api/pipeline/risk-register/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # timeline-brief - the events the hits carry, as one timeline, oldest first
+                curl -s -X POST {base}/api/pipeline/timeline-brief/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # gap-analysis - tag counts and hits, then what the corpus never covers
+                curl -s -X POST {base}/api/pipeline/gap-analysis/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # reranked-digest - tag counts, a wide net, the reranker, then a one page digest
+                curl -s -X POST {base}/api/pipeline/reranked-digest/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # next-actions - a cited answer, then the five actions it implies, as JSON
+                curl -s -X POST {base}/api/pipeline/next-actions/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 curl -s -X POST {base}/api/pipeline -H 'Content-Type: application/json' -d '{"name":"Help pipeline","steps":[{"id":"s1","type":"search","mode":"hybrid","k":5}]}'
                 curl -s -X POST {base}/api/pipeline/help-pipeline/steps -H 'Content-Type: application/json' -d '{"component":"llm.brief"}'
                 curl -s -X POST {base}/api/pipeline/help-pipeline/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'

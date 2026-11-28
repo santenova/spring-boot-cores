@@ -24,6 +24,7 @@ public class LlmEndpoints {
 
     private final TacticalProperties props;
     private final Map<String, LlmEndpoint> endpoints = new LinkedHashMap<>();
+    private final Map<String, Long> budgets = new LinkedHashMap<>();
     private String active;
 
     /** Wires the configuration the index is seeded from, then seeds it. */
@@ -50,6 +51,9 @@ public class LlmEndpoints {
         if (!endpoints.containsKey("ollama")) {
             LlmEndpoint local = local();
             endpoints.put(local.id(), local);
+        }
+        for (String id : endpoints.keySet()) {
+            budgets.putIfAbsent(id, defaultBudget());
         }
         active = pick(llm == null ? null : llm.active());
     }
@@ -119,6 +123,9 @@ public class LlmEndpoints {
                 model(text(body, "embeddingModel", text(body, "embedding-model", "")),
                         props.ollama().embeddingModel()));
         endpoints.put(id, endpoint);
+        budgets.put(id, body.get("dailyTokenBudget") instanceof Number given
+                ? Math.max(given.longValue(), 0L)
+                : budgets.getOrDefault(id, defaultBudget()));
         if (Boolean.TRUE.equals(body.get("active"))) {
             active = id;
         }
@@ -145,6 +152,7 @@ public class LlmEndpoints {
             throw new ApiException(409, "The last LLM endpoint cannot be removed");
         }
         endpoints.remove(key);
+        budgets.remove(key);
         if (key.equals(active)) {
             active = endpoints.keySet().iterator().next();
         }
@@ -152,6 +160,16 @@ public class LlmEndpoints {
         answer.put("removed", key);
         answer.put("active", active);
         return answer;
+    }
+
+    /** The daily token cap of one endpoint, zero when it has none. */
+    public synchronized long budget(String id) {
+        return budgets.getOrDefault(slug(id), 0L);
+    }
+
+    /** The cap an endpoint carries when the configuration names none, or it was never given one. */
+    private long defaultBudget() {
+        return props.budget() == null ? 0L : Math.max(props.budget().dailyTokens(), 0L);
     }
 
     /** One endpoint as a caller sees it: every field, whether a token is set, and if it is active. */
@@ -163,6 +181,7 @@ public class LlmEndpoints {
         row.put("chatModel", endpoint.chatModel());
         row.put("embeddingModel", endpoint.embeddingModel());
         row.put("apiKey", endpoint.apiKey() == null || endpoint.apiKey().isBlank() ? "none" : "set");
+        row.put("dailyTokenBudget", budgets.getOrDefault(endpoint.id(), 0L));
         row.put("active", endpoint.id().equals(active));
         return row;
     }

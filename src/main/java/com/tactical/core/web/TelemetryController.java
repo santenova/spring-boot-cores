@@ -1,5 +1,6 @@
 package com.tactical.core.web;
 
+import com.tactical.core.service.BudgetGuard;
 import com.tactical.core.service.TelemetryFeed;
 import com.tactical.core.service.TokenUsage;
 import java.util.LinkedHashMap;
@@ -17,11 +18,13 @@ public class TelemetryController {
 
     private final TokenUsage usage;
     private final TelemetryFeed feed;
+    private final BudgetGuard budget;
 
-    /** Wires the log the records are read from and the feed whose subscriber count is reported. */
-    public TelemetryController(TokenUsage usage, TelemetryFeed feed) {
+    /** Wires the log the records are read from, the feed and the day's token cap. */
+    public TelemetryController(TokenUsage usage, TelemetryFeed feed, BudgetGuard budget) {
         this.usage = usage;
         this.feed = feed;
+        this.budget = budget;
     }
 
     /**
@@ -48,6 +51,8 @@ public class TelemetryController {
         out.put("has_more", false);
         out.put("subscribers", feed.subscribers());
         out.put("websocket", "/ws/telemetry");
+        // what the active endpoint has spent today, so a panel can show the cap beside the totals
+        out.put("budget", budget.state());
         return out;
     }
 }

@@ -27,6 +27,16 @@ What it does:
 - **Pipelines** - a pipeline is a JSON document in knowledge_pipelines: an ordered list of
   searches, tag counts, cited answers and model passes, listed, created, edited, run and deleted
   over /api/pipeline, and built from the component list the service publishes.
+- **Schedules** - a timer per pipeline, each run stored in knowledge_pipeline_runs with a diff
+  against the run before it: the hits, the timing and whether the answer moved.
+- **Access** - a key per client over /api/keys, a call limit per key a minute, and the key id on
+  every usage record, so the telemetry reads per client as well as per model.
+- **Budgets** - a daily token cap per endpoint that warns or blocks, counted from the same usage
+  log, and shown beside the totals in the live telemetry panel.
+- **Reranking** - a pipeline step that reorders the hits on the query's own terms before the
+  cited answer reads them, with no model call.
+- **Incremental ingest** - every document is hashed on the way in, so a rebuilt core re-embeds
+  only what changed instead of the whole wide net.
 
 Two local services are all it needs: Ollama on http://localhost:11434 with its
 OpenAI-compatible API at /v1, and Elasticsearch on http://localhost:9200. No cloud account and
@@ -155,6 +165,13 @@ src/main/resources/application.yml:
 | tactical.rag.source-limit | - | 50 | sources handed to the model |
 | tactical.rag.max-chars-per-source | - | 2500 | characters read from each original |
 | tactical.rag.max-sentences | - | 6 | sentences kept per source |
+| tactical.security.enabled | SECURITY_ENABLED | false | require an API key on every /api call |
+| tactical.security.rate-limit-per-minute | SECURITY_RATE_LIMIT | 120 | calls a minute one key may make, 0 is no limit |
+| tactical.security.header | SECURITY_HEADER | X-API-Key | the header a key travels in |
+| tactical.budget.mode | BUDGET_MODE | warn | warn logs a spent cap, block refuses the call with 429 |
+| tactical.budget.daily-tokens | BUDGET_DAILY_TOKENS | 0 | tokens the active endpoint may spend a day, 0 is no cap |
+| tactical.pipeline.schedule.tick-ms | - | 30000 | how often the pipeline timer looks for due schedules |
+| tactical.pipeline.schedule.initial-delay-ms | - | 30000 | wait before the timer first looks |
 | tactical.personas.sample-file | PERSONA_SAMPLE_FILE | classpath:sample-data/personas-export.json | JSON imported at startup |
 | tactical.personas.auto-import | PERSONA_AUTO_IMPORT | true | load that file on boot |
 | tactical.personas.default-persona | PERSONA_DEFAULT | (empty) | persona used when a chat body names none |
@@ -208,7 +225,7 @@ takes the service down. Each entry carries its own optional basic auth credentia
       README.md
       scripts/verify.sh               every pipeline, PASS or FAIL, exit code = failures
       scripts/test.sh                 the same calls as plain curl pipelines
-      scripts/test-pipelines.sh       the eighteen sample pipelines only, PASS or FAIL
+      scripts/test-pipelines.sh       the thirty sample pipelines only, PASS or FAIL
       scripts/import-personas.sh      imports a persona file into a running service
       scripts/import-samples.sh       loads every file in sample-data into the cluster
       scripts/import-wikipedia.sh     every wikipedia chunk of sample-data/wikipedia into one index
@@ -236,15 +253,18 @@ takes the service down. Each entry carries its own optional basic auth credentia
 
 ## Verify the installation
 
-One script runs every pipeline below in order and prints PASS or FAIL with the HTTP status:
+One script runs every pipeline below in order and prints PASS or FAIL with the HTTP status, the
+time the request took and a one-line digest of the answer it got back:
 
     scripts/verify.sh                                  # http://localhost:8080, core "verify"
     scripts/verify.sh http://host:8080 mycore
     VERIFY_QUERY="microplastics in marine food webs and marine conservation" scripts/verify.sh
     VERIFY_TIMEOUT=300 scripts/verify.sh               # per-request limit, 180s by default
 
-It stops at once when the service does not answer at all, bounds every request, lists every
-failed pipeline at the end, and its exit code is the number of failures. The file ingest
+It stops at once when the service does not answer at all, bounds every request, closes every
+section with its own tally, and ends with a table of the sections, the total time, the request
+count and the slowest call, then the list of every failed check. Its exit code is the number of
+failures. The file ingest
 endpoint is covered as well: the dry run writes nothing, a wrapped array is imported by its
 elements only, the shaping options and two CSV shapes are checked, recreate=false is refused
 with 409, append=true adds a second file to an index that is already there and keeps the first
@@ -407,7 +427,7 @@ either a delta or a final done event carrying the token count and the persona.
 ### Every endpoint as a copy-paste sheet
 
 The service prints the whole scripted sequence itself: eighteen numbered blocks, one complete
-curl command per line, already addressed to the host you ask it from. Block 15 runs all eighteen
+curl command per line, already addressed to the host you ask it from. Block 15 runs all thirty
 seeded pipelines, one command each.
 
     curl -s http://localhost:8080/api/help
@@ -438,7 +458,7 @@ into each request.
    RAG and solution requests send as persona={{persona}}.
 5. **Build the core the reads depend on.** 11 Ingestion > Core from topics indexes {{core}}, which
    the search, RAG, core and export requests all read. The pipeline requests need that core and the
-   eighteen samples the service writes at startup.
+   thirty samples the service writes at startup.
 6. **Copy ids forward.** Create a conversation and its conv_ id goes into conversationId, which the
    read, append and delete requests use; submit an ingest job and its id goes into jobId, which the
    job read and cancel requests use.
@@ -489,16 +509,23 @@ controller, so the page is built from the same list this table follows and needs
 ### The chat page
 
 http://localhost:8080/chat is the same service with a face: one selector for the LLM endpoint index,
-where changing the selection activates that host, and one conversation. Every turn is posted to
+where changing the selection activates that host, and one thread. Every turn is posted to
 POST /api/chat/conversation, so the thread is stored in knowledge_conversations, the reply comes
-back as its last turn, and a follow-up continues the same conversation by its id. CLEAR forgets the
-thread and starts a fresh conversation. There is nothing else on the page - no persona picker, no settings - and it is a
-single HTML document with no build step, so it ships inside the jar as it is.
+back as its last turn, and a follow-up continues the same conversation by its id. The THREAD picker
+lists the stored conversations - the first user turn of each is its label - so an earlier thread is
+read back in full by choosing it, and NEW starts a conversation that is stored with its first turn.
+The newest conversation is opened again on load, so a reload continues where it left off.
+The voice comes from a second selector over /api/personas: its first option is the default voice,
+the rest are the imported personas by name, and the picker follows the thread's own voice when one
+is opened. Every turn streams from POST /api/chat/stream, so each delta is printed as it arrives,
+and the finished pair is then stored by POST /api/chat/conversation with reply=false - the thread
+is kept without a second model call. The page is a single HTML document with no build step, so it
+ships inside the jar as it is.
 
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
 | GET | / | - | the API documentation page: every endpoint as one HTML table, each row with a TEST link that sends the request from the page and prints the answer beside it, and the Live telemetry panel that subscribes to /ws/telemetry and shows each completed model call as it arrives |
-| GET | /chat | - | the chat page: one endpoint selector and one conversation, every turn stored by POST /api/chat/conversation |
+| GET | /chat | - | the chat page: one endpoint selector, a picker over the stored conversations and a new button, every turn stored by POST /api/chat/conversation |
 | GET | /api/help | optional core and query | every scripted call as one copy-paste curl command |
 | GET | /api/health | - | ollama and elasticsearch reachability, core count, persona count |
 | GET | /api/models | - | the model ids the host serves |
@@ -507,7 +534,10 @@ single HTML document with no build step, so it ships inside the jar as it is.
 | POST | /api/llm/endpoints/{id}/activate | - | the endpoint every model call now goes to |
 | DELETE | /api/llm/endpoints/{id} | - | the id that was removed and the new active one; the last entry cannot go |
 | POST | /api/llm/embeddings/benchmark | optional text, runs, models, activate | every model of the index whose id carries "embed" plus each endpoint's configured model timed on one probe, fastest first, with the winner, the same rows as a plain-text table, and the endpoint activated when activate is true |
-| GET | /api/llm/usage | query: limit | the model calls the API made with their user prompts, the input and output tokens over all of them, the per-model breakdown and the newest calls |
+| GET | /api/llm/usage | query: limit | the model calls the API made with their user prompts, the input and output tokens over all of them, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint |
+| GET | /api/keys | - | whether a key is required, the header it travels in, and every key with its rate, its calls and its tokens |
+| POST | /api/keys | name, optional perMinute | the created key, its secret shown once, and the header to send it in |
+| DELETE | /api/keys/{id} | - | the id that was removed and how many keys are left |
 | GET | /api/telemetry | query: limit | the newest usage records as an OpenAI-style list (object, data, totals, models, has_more), the live subscriber count and the subscription path |
 | WS | /ws/telemetry | - | a subscription: one telemetry.event frame per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object |
 | GET | /api/personas | - | id, name, directive and source of every imported persona |
@@ -537,6 +567,19 @@ single HTML document with no build step, so it ships inside the jar as it is.
 | GET | /api/cores/{name}/mapping | - | the vector field, or 404 |
 | POST | /api/cores/{name}/mapping | - | adds the vector field, reports the accepted form |
 | DELETE | /api/cores/{name} | - | deletes the core index |
+| POST | /api/scroll | index, optional query or esQuery, size, ttl | scroll_id, the first page, returned, total, hasMore, done |
+| POST | /api/scroll/next | scrollId, optional ttl | the next page of the open cursor |
+| POST | /api/scroll/clear | scrollId | the id that was released, and whether the cluster still had it |
+| GET | /api/prompts | - | index, count and every stored prompt: id, name, description, category, tags, its version count, the active one and a preview of it |
+| GET | /api/prompts/{id} | - | one prompt with every revision it ever had, 404 when unknown |
+| POST | /api/prompts | name (or id), content, optional description, category, tags, note | the stored prompt with its first version; 409 when the id already exists |
+| PUT | /api/prompts/{id} | any of name, description, category, tags | the updated prompt, its versions untouched |
+| DELETE | /api/prompts/{id} | - | the id that was removed, every revision with it |
+| GET | /api/prompts/{id}/versions | - | every revision, newest first, each with its text, its note and the second it was added |
+| POST | /api/prompts/{id}/versions | content, optional note and activate | the new version number, the active one and how many there are now |
+| GET | /api/prompts/{id}/versions/{version} | - | one revision by its number, 404 when the prompt has no such version |
+| GET | /api/prompts/{id}/active | - | the revision a caller uses when it names none: the active one, its text included |
+| POST | /api/prompts/{id}/activate | version | the prompt pointed back at that revision, without writing to the history |
 | POST | /api/ingest | queries, coreName, expandQueries, embed, resultLimit, skipSingleTag | log lines, indexed, failed, vectors |
 | POST | /api/ingest/file | multipart file, optional index, mode, array, include, exclude, flatten, idField, idMode, mapping, recreate, append, dryRun | importId, index, documents, indexed, failed, mapping, settings, samples, warnings, failures, provenance, log |
 | POST | /api/ingest/http | url, plus every file ingest option; stream=false for one JSON object | SSE frames (fetch, download, read, done with the import result) or the result with source, url, filename, contentType and bytes |
@@ -566,6 +609,10 @@ single HTML document with no build step, so it ships inside the jar as it is.
 | POST | /api/pipeline/{id}/steps | component (a key from the component list) or endpoint, params, optional id | the pipeline and the step ids that were added |
 | DELETE | /api/pipeline/{id}/steps/{stepId} | - | the pipeline without that step |
 | POST | /api/pipeline/{id}/run | query, optional model and persona | ok, every step with its output and ms, the result of the last step, tookMs |
+| POST | /api/pipeline/{id}/schedule | enabled, everyMs, query, optional model and persona | the schedule as it is stored on the pipeline document, with its next slot |
+| DELETE | /api/pipeline/{id}/schedule | - | the pipeline id with enabled false; the runs it made stay |
+| GET | /api/pipeline/{id}/runs | query: limit | that pipeline's runs, newest first, each with the diff against the run before it |
+| GET | /api/pipeline/runs | query: limit | the newest runs of every pipeline, newest first |
 
 ### Switch the model host
 
@@ -691,6 +738,67 @@ The root page is one of those subscribers. Its Live telemetry panel reads the ne
 browser is enough to watch the feed: each completed call is put on top of the list with its
 connection, model, prompt and tokens, the totals beside the list move as they are spent, and the
 CONNECT / DISCONNECT button opens or closes the subscription.
+
+### Keys, rate limits and budgets
+
+The API is open by default, so a local run is unchanged. Before the port is reachable by anyone
+else, switch tactical.security.enabled on and give every client a key:
+
+    # the first key, made from the machine the service runs on
+    curl -s -X POST http://localhost:8080/api/keys -H "Content-Type: application/json" \
+      -d '{"name":"laptop","perMinute":120}'
+
+    # every call then carries it, in the configured header or as a bearer token
+    curl -s -H "X-API-Key: tac_..." http://localhost:8080/api/cores
+    curl -s -H "Authorization: Bearer tac_..." http://localhost:8080/api/cores
+
+    # the keys, their rates and what each one has spent
+    curl -s -H "X-API-Key: tac_..." http://localhost:8080/api/keys
+
+The secret is returned once, when the key is created, and only its first characters are listed
+afterwards. While the key index is empty a request from the same machine is let through, so the
+first key can always be made; from then on every /api call needs one. The documentation page, the
+chat page, /api/health, /api/help and the read-only telemetry socket stay open. A key over its
+rate limit answers 429 and an unknown or missing one 401, both in the API's error envelope. The
+key's id is written on every usage record, so /api/llm/usage breaks the calls down per key as well
+as per model.
+
+A daily token cap per endpoint is the other half of the same question - what a client may spend.
+tactical.budget.daily-tokens caps the active endpoint, and one endpoint can carry its own cap over
+POST /api/llm/endpoints with dailyTokenBudget. The spend is one aggregation over today's usage
+records, cached for half a minute, so a burst of calls does not count the log once per call:
+
+    # what the active endpoint has spent today, and what the cap does when it is reached
+    curl -s http://localhost:8080/api/llm/usage
+    curl -s http://localhost:8080/api/telemetry     # the same budget beside the totals
+
+mode warn writes a line to the log and lets the call through; mode block answers 429 before the
+host is reached. Both the budget and the per-key totals are shown in the Live telemetry panel on
+the root page.
+
+### Scheduled pipeline runs
+
+Any stored pipeline can run on a timer. The schedule is a field of the pipeline document itself,
+so it is read, edited and removed with the definition it belongs to:
+
+    # every fifteen minutes, on this query
+    curl -s -X POST http://localhost:8080/api/pipeline/hybrid-cited-answer/schedule \
+      -H "Content-Type: application/json" \
+      -d '{"everyMs":900000,"query":"microplastics in marine food webs and marine conservation"}'
+
+    # switch it off again; the runs it already made stay
+    curl -s -X DELETE http://localhost:8080/api/pipeline/hybrid-cited-answer/schedule
+
+    # what it found, newest first, each run diffed against the run before it
+    curl -s http://localhost:8080/api/pipeline/hybrid-cited-answer/runs?limit=20
+    curl -s http://localhost:8080/api/pipeline/runs?limit=20
+
+Every run is one document in knowledge_pipeline_runs: ok, hits, tookMs, the failing step's reason
+when there is one, and a diff against the previous run - ok flipped, the hit count moved, the time
+changed by a quarter or more, or the answer changed. The timer looks for due schedules every
+tactical.pipeline.schedule.tick-ms and runs them one after another, so a run that fails never
+stops the ones after it. The first run is due one interval from the moment the schedule is stored,
+and a schedule never repeats faster than a minute.
 
 ### Conversations
 
@@ -836,6 +944,39 @@ The styles are balanced (the default), concise, detailed, technical and creative
 prompt, or a style that does not exist, is refused with 400 and the list of the five, so a
 client never receives a silent no-op; a local model that answers in prose instead of JSON still
 produces a result, because the answer itself is the rewrite then.
+
+### Prompt versions
+
+A prompt is a stored template with a history. Every revision is kept in the order it was written,
+one of them is marked active, and the active one is what a caller gets when it names no version.
+Editing a prompt is a new revision rather than an overwrite, so the text that read better last
+week is one call away and a run can always say which version of a prompt it used.
+
+    # define a prompt: the first revision is its content
+    curl -s -X POST http://localhost:8080/api/prompts -H "Content-Type: application/json" \
+      -d '{"name":"Survey brief","category":"science","tags":["marine","brief"],"content":"Write three sentences on the topic for the conservation board.","note":"first draft"}'
+
+    # a second revision, made active; then a third that is stored without switching the prompt to it
+    curl -s -X POST http://localhost:8080/api/prompts/survey-brief/versions -H "Content-Type: application/json" \
+      -d '{"content":"Write four sentences on the topic for the conservation board, naming the species.","note":"name the species"}'
+    curl -s -X POST http://localhost:8080/api/prompts/survey-brief/versions -H "Content-Type: application/json" \
+      -d '{"content":"Write two sentences on the topic for a beach clean-up crew.","note":"crew version","activate":false}'
+
+    # the whole history, newest first, then the one a caller should use
+    curl -s http://localhost:8080/api/prompts/survey-brief/versions
+    curl -s http://localhost:8080/api/prompts/survey-brief/active
+
+    # back to the first revision: the rollback writes nothing, so the version it left is still there
+    curl -s -X POST http://localhost:8080/api/prompts/survey-brief/activate \
+      -H "Content-Type: application/json" -d '{"version":1}'
+    curl -s http://localhost:8080/api/prompts/survey-brief/versions/1
+
+The id comes from the body when it has one and from the name otherwise, slugged either way, and a
+prompt that already exists is refused with 409 - adding text to it is a version, not a second
+prompt. A revision carries its own text, its note, its length and the second it was added, so the
+history is readable on its own. The active number is the only thing an edit ever moves: activating
+an older revision leaves the newer ones where they are, which is what makes a rollback undoable.
+Deleting a prompt deletes its history with it; there is no archive.
 
 ### Route a prompt to a persona
 
@@ -1342,9 +1483,10 @@ answer, or one model pass over what the step before it produced. Running a pipel
 single result JSON carrying every step's output, how long it took and the result of the last step,
 so a run can be kept, diffed and compared with the next one.
 
-Eighteen pipelines are seeded: six that cover the main routes, ten more for testing every shape
-the runner executes, one that times the embedding models of the endpoint index, and one that
-benchmarks them and then builds two cores with the winner.
+Thirty pipelines are seeded: six that cover the main routes, ten more for testing every shape the
+runner executes, one that times the embedding models of the endpoint index, one that benchmarks
+them and then builds two cores with the winner, and twelve that put the reranker, the sharpened
+task and the JSON answer shapes through their paces.
 Every start adds the ones that are missing, and
 POST /api/pipeline/seed writes them on demand:
 
@@ -1367,6 +1509,18 @@ POST /api/pipeline/seed writes them on demand:
 | question-set | kNN, llm (json) | five questions these sources can already answer, as JSON |
 | full-audit | BM25, kNN, hybrid, cited answer | every retriever in one four step run |
 | embedding-benchmark | embedding benchmark | every embedding model of the LLM endpoint index timed on one probe: the fastest first |
+| reranked-cited-answer | hybrid (k 20), rerank (8), cited answer | a wide net reordered on the query's own terms, then a cited answer over the best eight |
+| reranked-brief | BM25 (k 25), rerank (6), llm | a wide keyword net reordered, then a brief over the six that fit best |
+| rerank-only | hybrid (k 30), rerank (10) | the order the reranker produces, with no model call and no embedding |
+| deep-audit | BM25, kNN, hybrid, rerank, cited answer | every retriever, the hybrid list reordered, then a cited answer |
+| enhanced-brief | enhance (detailed), hybrid search, llm | the query sharpened into a brief, a search, then the answer to the sharpened task |
+| expertise-panel | enhance, expertise (5), llm (persona auto) | the query sharpened, the expertise ranked, then a critique in the top persona's voice |
+| tag-questions | tag counts, tag scoped kNN, llm (json) | five questions the sources inside one tag path already answer |
+| risk-register | hybrid (k 15), llm (json) | every risk with a severity, its evidence and a mitigation |
+| timeline-brief | hybrid (k 12), llm | the events the hits carry as one timeline, oldest first |
+| gap-analysis | tag counts, hybrid search, llm | what the corpus covers, what it never covers, and what a reader still has to ask |
+| reranked-digest | tag counts, hybrid (k 20), rerank (6), llm | a one page digest of the six hits that fit the question best |
+| next-actions | hybrid, cited answer, llm (json) | the five actions a cited answer implies, with an owner and a reason each |
 
 A seeded pipeline is never overwritten by a second seed unless replace is on, so a definition that
 was edited stays edited.
@@ -1396,6 +1550,7 @@ whatever its type needs without a mapping rejecting it.
 | --- | --- | --- |
 | search | mode (text, knn, hybrid), k, cores, tags | the three retrieval modes; a non-empty tags becomes the tag-scoped kNN search |
 | tagCounts | cores | the cluster's own tag aggregation, as tag and count pairs |
+| rerank | top | reorders the hits of the search before it on the query's own terms - a term in the title counts double, in the snippet once, a tag equal to a term twice - and keeps the best top of them (8 by default). A lexical pass, so it costs no model call and no embedding, and the cited answer after it reads the sources that fit the question |
 | rag | limit, persona, model | a cited answer over the hits of the search before it |
 | llm | prompt, json, model, persona | one completion; json asks the host for a JSON object |
 | enhance | style, audience, model | the query rewritten into a brief by the prompt endpoint |
@@ -1424,7 +1579,7 @@ steps produced: {{query}} is the query the run was called with, {{hits}} the hit
 as numbered lines, {{tags}} the last tag counts as tag (count), and {{input}} the text of the last
 step.
 
-### One run of each of the eighteen
+### One run of each of the thirty
 
 Every seeded pipeline, with the question its run answers:
 
@@ -1448,9 +1603,21 @@ Every seeded pipeline, with the question its run answers:
 | 16 | full-audit | BM25, kNN, hybrid and a cited answer in one four step run |
 | 17 | embedding-benchmark | every embedding model of the LLM endpoint index timed: the fastest first |
 | 18 | embed-then-ingest | the fastest embedding model activated, then two cores built from topics |
+| 19 | reranked-cited-answer | a 20 hit hybrid net, reordered on the query terms, answered from the best eight |
+| 20 | reranked-brief | a 25 hit keyword net, reordered, then a brief over the six best |
+| 21 | rerank-only | one wide search and the reorder alone: no model call, no embedding |
+| 22 | deep-audit | BM25, kNN, hybrid, the reranker, then a cited answer: five steps |
+| 23 | enhanced-brief | the query sharpened into a brief, a hybrid search, then the answer |
+| 24 | expertise-panel | the query sharpened, the expertise ranked, then a critique in that voice |
+| 25 | tag-questions | tag counts, a search inside the tag path, then five questions, as JSON |
+| 26 | risk-register | every risk with a severity, its evidence and a mitigation, as JSON |
+| 27 | timeline-brief | the events the hits carry, as one timeline, oldest first |
+| 28 | gap-analysis | tag counts and hits, then what the corpus never covers |
+| 29 | reranked-digest | tag counts, a wide net, the reranker, then a one page digest |
+| 30 | next-actions | a cited answer, then the five actions it implies, as JSON |
 
 The run body is the query alone; model and persona are optional, and a step that carries its own
-wins over the one the run was given. The same eighteen commands are block 15 of /api/help, so a
+wins over the one the run was given. The same thirty commands are block 15 of /api/help, so a
 sheet taken from the service always matches this list:
 
     # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
@@ -1542,8 +1709,68 @@ sheet taken from the service always matches this list:
     curl -s -X POST http://localhost:8080/api/pipeline/embed-then-ingest/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # reranked-cited-answer - a 20 hit hybrid net, reordered on the query terms, answered from the best eight
+    curl -s -X POST http://localhost:8080/api/pipeline/reranked-cited-answer/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # reranked-brief - a 25 hit keyword net, reordered, then a brief over the six best
+    curl -s -X POST http://localhost:8080/api/pipeline/reranked-brief/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # rerank-only - one wide search and the reorder alone: no model call, no embedding
+    curl -s -X POST http://localhost:8080/api/pipeline/rerank-only/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # deep-audit - BM25, kNN, hybrid, the reranker, then a cited answer: five steps
+    curl -s -X POST http://localhost:8080/api/pipeline/deep-audit/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # enhanced-brief - the query sharpened into a brief, a hybrid search, then the answer
+    curl -s -X POST http://localhost:8080/api/pipeline/enhanced-brief/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # expertise-panel - the query sharpened, the expertise ranked, then a critique in that voice
+    curl -s -X POST http://localhost:8080/api/pipeline/expertise-panel/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # tag-questions - tag counts, a search inside the tag path, then five questions, as JSON
+    curl -s -X POST http://localhost:8080/api/pipeline/tag-questions/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # risk-register - every risk with a severity, its evidence and a mitigation, as JSON
+    curl -s -X POST http://localhost:8080/api/pipeline/risk-register/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # timeline-brief - the events the hits carry, as one timeline, oldest first
+    curl -s -X POST http://localhost:8080/api/pipeline/timeline-brief/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # gap-analysis - tag counts and hits, then what the corpus never covers
+    curl -s -X POST http://localhost:8080/api/pipeline/gap-analysis/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # reranked-digest - tag counts, a wide net, the reranker, then a one page digest
+    curl -s -X POST http://localhost:8080/api/pipeline/reranked-digest/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # next-actions - a cited answer, then the five actions it implies, as JSON
+    curl -s -X POST http://localhost:8080/api/pipeline/next-actions/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
 
-### The eighteen on their own
+### The thirty on their own
 
 scripts/test-pipelines.sh runs the sample pipelines and nothing else: no ingest, no personas, no
 fixtures, so it answers one question - does the pipeline layer run every shape it publishes. It
@@ -1557,7 +1784,7 @@ of that run. A pipeline passes when its run answers 200 with "ok":true and a ste
 
 The topic defaults to "microplastics in marine food webs and marine conservation", which the
 sample set covers, and the exit code is the number of pipelines that failed, so it is 0 only when
-all eighteen pass.
+all thirty pass.
 tags-only and retrieval-only make no model call, so they pass on a service without Ollama; the
 other fifteen need one, and a run that answers ok:false carries the reason in its failing step.
 
@@ -1657,6 +1884,40 @@ reads), limited by ?limit= and capped at 10000 documents:
     curl -s "http://localhost:8080/api/export/cores/verify?format=ndjson&limit=100" > core.ndjson
     curl -s "http://localhost:8080/api/export/cores/verify?format=csv&limit=100" > core.csv
 
+### Read a whole index
+
+The export above stops at ten thousand documents and the search endpoints stop at the k they are
+given, because both build the answer in one response. A scroll reads an index of any size: the
+first call opens a cursor on the cluster and answers its first page, every call after it asks that
+cursor for the next page, and an empty page means the end. The pages come from one snapshot, so a
+document indexed while a reader is paging never shifts the pages under it.
+
+    # open a cursor: the first page, and the scroll_id every next page is asked with
+    curl -s -X POST http://localhost:8080/api/scroll -H "Content-Type: application/json" \
+      -d '{"index":"knowledge_core_verify","size":100}'
+
+    # the next page, then the next: the id the page before it carried
+    curl -s -X POST http://localhost:8080/api/scroll/next -H "Content-Type: application/json" \
+      -d '{"scrollId":"<the scroll_id the first page returned>"}'
+
+    # release the cursor when you stop early, so the snapshot is not held until the ttl runs out
+    curl -s -X POST http://localhost:8080/api/scroll/clear -H "Content-Type: application/json" \
+      -d '{"scrollId":"<the same id>"}'
+
+| Body field | Default | What it does |
+| --- | --- | --- |
+| index | required | the index to read: GET /api/cores lists them, and a wildcard or a comma list reads several at once |
+| query | none | text matched against title, name, summary, snippet, content, description and abstract; no query reads the index from the first document on |
+| esQuery | none | a whole Elasticsearch query object instead of query, for a filter the text form cannot express |
+| size | 100 | documents per page, at most 1000: the cluster holds the whole page in memory |
+| ttl | 1m | how long the cursor survives between two calls, such as 30s, 2m or 1h |
+
+Each document comes back as index, id and source, with the whole stored document under source,
+which is what a scroll is for: reading the documents themselves rather than a scored hit list.
+hasMore is false on the page that ends the cursor, done is true on the empty page that follows it.
+A page size is the one thing that decides the cost of a run, so a 36,937 row corpus read in pages
+of 1000 is 37 calls and 37 pages of memory rather than one response holding the whole corpus.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -1694,7 +1955,7 @@ project root; only the last two take a while.
     bash scripts/import-wikipedia.sh
 
     # 4  every script, in the order they depend on each other: the personas, then the sample
-    #    documents, then the whole pipeline twice, then the eighteen sample pipelines on their own
+    #    documents, then the whole pipeline twice, then the thirty sample pipelines on their own
     bash scripts/import-personas.sh \
       && bash scripts/import-samples.sh \
       && bash scripts/verify.sh \
@@ -1709,7 +1970,7 @@ The six scripts, what each one does and what it takes:
 | scripts/import-samples.sh | loads the 27 documents, the 36,937 quotes and the persona export | the base URL, then a source index name for the documents |
 | scripts/import-wikipedia.sh | posts every source file of sample-data/wikipedia into one index, in name order, each file appended after the last; the folder note and archives are skipped | the base URL, then the index name (articles by default); WIKI_DIR for another folder of source files |
 | scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
-| scripts/test-pipelines.sh | the eighteen sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
+| scripts/test-pipelines.sh | the thirty sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |
 
 Each one is self-contained, so any of them can be run on its own against a service that already

@@ -37,15 +37,17 @@ public class OllamaClient {
     private final LlmEndpoints endpoints;
     private final ObjectMapper mapper;
     private final TokenUsage usage;
+    private final BudgetGuard budget;
     private final HttpClient http;
 
-    /** Builds the client with the configured connect timeout and the endpoint index it reads. */
+    /** Builds the client with the configured connect timeout, the endpoint index and the day's cap. */
     public OllamaClient(TacticalProperties props, LlmEndpoints endpoints, ObjectMapper mapper,
-                        TokenUsage usage) {
+                        TokenUsage usage, BudgetGuard budget) {
         this.props = props;
         this.endpoints = endpoints;
         this.mapper = mapper;
         this.usage = usage;
+        this.budget = budget;
         Duration connect = props.ollama().connectTimeout() == null
                 ? Duration.ofSeconds(5)
                 : props.ollama().connectTimeout();
@@ -109,6 +111,7 @@ public class OllamaClient {
 
     /** One vector for one text; a missing vector is an error, not an empty result. */
     public double[] embed(String text) {
+        budget.check();
         String model = endpoints.active().embeddingModel();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
@@ -157,6 +160,7 @@ public class OllamaClient {
 
     /** One non-streaming completion; jsonMode asks the host to answer with a JSON object. */
     public String chat(List<Map<String, String>> messages, String model, boolean jsonMode) {
+        budget.check();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
         body.put("messages", messages);
@@ -183,6 +187,7 @@ public class OllamaClient {
      * moment it arrives, so a caller can forward it to a browser without buffering the answer.
      */
     public ChatStream streamChat(List<Map<String, String>> messages, String model, Consumer<String> onDelta) {
+        budget.check();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
         body.put("messages", messages);

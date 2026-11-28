@@ -20,7 +20,7 @@ public class ApiDocs {
 ## Installation
 GET|/api/health|Ollama and Elasticsearch reachability, the core count and the persona count
 GET|/api/models|The model ids the active host serves
-GET|/chat|The chat page: one endpoint selector and one conversation, every turn stored by /api/chat/conversation
+GET|/chat|The chat page: one endpoint selector, a picker over the stored conversations and a new button, every turn stored by /api/chat/conversation
 GET|/api/help|Every scripted call as one copy-paste curl command, addressed to the host it was asked from
 GET|/api/telemetry|The newest usage records as an OpenAI-style list, with the totals of the whole log
 WS|/ws/telemetry|Subscribe to the live feed: one telemetry.event per completed model call
@@ -30,7 +30,11 @@ POST|/api/llm/endpoints|Define or replace one OpenAI-compatible host, id slugged
 POST|/api/llm/endpoints/{id}/activate|Make one endpoint the host every model call goes to
 DELETE|/api/llm/endpoints/{id}|Remove one endpoint and report the new active id
 POST|/api/llm/embeddings/benchmark|Every embedding model of the index timed on one probe, fastest first
-GET|/api/llm/usage|The calls made, the input and output tokens, the per-model breakdown and the newest calls
+GET|/api/llm/usage|The calls made, the input and output tokens, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint
+## API keys
+GET|/api/keys|Every key with its rate and what it has spent, and whether the service asks for one
+POST|/api/keys|Create a key: name and an optional perMinute; the secret is returned once
+DELETE|/api/keys/{id}|Remove one key and report how many are left
 ## Personas
 GET|/api/personas|Every imported persona, each with the directive a chat turn sends
 GET|/api/personas/{id}|One persona by id or name, 404 when unknown
@@ -66,6 +70,21 @@ GET|/api/cores|Index, label, document count, vector readiness and width
 GET|/api/cores/{name}/mapping|The dense_vector field of one core, or 404
 POST|/api/cores/{name}/mapping|Add the vector field to a core that predates embeddings
 DELETE|/api/cores/{name}|Drop one core index and every document in it
+## Prompt versions
+GET|/api/prompts|Every stored prompt: its version count, the active revision and a preview of it
+GET|/api/prompts/{id}|One prompt with every revision it ever had
+POST|/api/prompts|Define a prompt: name (or id), content for its first version, optional description, category, tags and note
+PUT|/api/prompts/{id}|Edit the metadata of a prompt - name, description, category, tags - never its text
+DELETE|/api/prompts/{id}|Delete a prompt and every revision it kept
+GET|/api/prompts/{id}/versions|Every revision, newest first, each with its text, its note and the second it was added
+POST|/api/prompts/{id}/versions|Append a revision: content is required, activate false stores it without switching the prompt to it
+GET|/api/prompts/{id}/versions/{version}|One revision by its number
+GET|/api/prompts/{id}/active|The revision a caller uses when it names none: the active one, its text included
+POST|/api/prompts/{id}/activate|Point the prompt back at a revision it already has, without writing to the history
+## Scrolling
+POST|/api/scroll|Open a cursor on an index: the first page, the total and the scroll_id every next page is asked with
+POST|/api/scroll/next|The next page of an open cursor, one call per page until a page comes back empty
+POST|/api/scroll/clear|Release a cursor early, so the cluster drops the snapshot it holds
 ## Ingest
 POST|/api/ingest|Build a core from topics: expand, wide net, tag, embed and bulk index
 POST|/api/ingest/jobs|The same ingest as a background job, 202 with an id to poll
@@ -96,6 +115,10 @@ DELETE|/api/pipeline/{id}|Delete a pipeline outright
 POST|/api/pipeline/{id}/steps|Append a component, by its key or by the endpoint it mirrors
 DELETE|/api/pipeline/{id}/steps/{stepId}|Remove one step by its id
 POST|/api/pipeline/{id}/run|Run a pipeline: one result JSON with every step output and its time
+POST|/api/pipeline/{id}/schedule|Run a pipeline on a timer: enabled, everyMs, the query and its next slot
+DELETE|/api/pipeline/{id}/schedule|Switch a pipeline's schedule off and keep the runs it made
+GET|/api/pipeline/{id}/runs|That pipeline's stored runs, newest first, each diffed against the run before it
+GET|/api/pipeline/runs|The newest stored runs of every pipeline, newest first
 ## Export and reports
 GET|/api/export/cores/{name}|A core as a downloadable file, ndjson or csv
 GET|/api/reports/overview|Cores, documents, vectors, personas and ingest totals in one answer
@@ -262,6 +285,18 @@ function paintTotals() {
 function setSubs(count) {
   document.getElementById('lSubs').textContent = fmt(count) + ' subscriber' + (count === 1 ? '' : 's');
 }
+// The day's budget of the active endpoint: how much of the cap is spent and whether it is blocking
+function paintBudget(budget) {
+  var line = document.getElementById('lBudget');
+  if (!budget) { line.textContent = 'budget: none'; return; }
+  var cap = Number(budget.dailyTokens || 0);
+  if (cap <= 0) {
+    line.textContent = 'budget: no cap on ' + (budget.endpoint || 'the active host');
+    return;
+  }
+  line.textContent = 'budget ' + fmt(budget.used) + ' / ' + fmt(cap) + ' tokens today'
+    + (budget.blocked ? ' - BLOCKED' : budget.exceeded ? ' - SPENT (warn mode)' : '');
+}
 function addRow(record, fresh) {
   var empty = document.getElementById('lEmpty');
   if (empty) { empty.parentNode.removeChild(empty); }
@@ -296,6 +331,7 @@ async function loadHistory() {
     tin = Number(totals.prompt_tokens || 0);
     tout = Number(totals.completion_tokens || 0);
     paintTotals();
+    paintBudget(body.budget);
     setSubs(Number(body.subscribers || 0));
   } catch (error) {
     var empty = document.getElementById('lEmpty');
@@ -365,6 +401,7 @@ toggleLive();
                 .append("<div class=\"line\"><span id=\"lState\">OFFLINE</span>")
                 .append("<span id=\"lSubs\" class=\"meta\">0 subscribers</span>")
                 .append("<span id=\"lTotals\" class=\"meta\">0 calls / 0 in / 0 out tokens</span>")
+                .append("<span id=\"lBudget\" class=\"meta\">budget: none</span>")
                 .append("<button id=\"lButton\" onclick=\"toggleLive()\">CONNECT</button></div>")
                 .append("<div id=\"lList\" class=\"events\"><div id=\"lEmpty\" class=\"meta\">")
                 .append("No model call recorded yet.</div></div>")

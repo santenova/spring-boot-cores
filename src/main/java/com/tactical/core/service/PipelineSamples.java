@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The eighteen pipelines a fresh install starts with, each one a different route through search and
+ * The thirty pipelines a fresh install starts with, each one a different route through search and
  * the model: cited answers, written briefs, next keywords, tag drill-downs, a landscape report, a
  * full-spectrum run, and more for testing that cover every shape the runner executes, from a
  * single tag count to a four step chain that benchmarks the embedding models before it ingests.
@@ -39,6 +39,18 @@ public final class PipelineSamples {
         out.add(fullAudit());
         out.add(embeddingBenchmark());
         out.add(embedThenIngest());
+        out.add(rerankedCitedAnswer());
+        out.add(rerankedBrief());
+        out.add(rerankOnly());
+        out.add(deepAudit());
+        out.add(enhancedBrief());
+        out.add(expertisePanel());
+        out.add(tagQuestions());
+        out.add(riskRegister());
+        out.add(timelineBrief());
+        out.add(gapAnalysis());
+        out.add(rerankedDigest());
+        out.add(nextActions());
         return out;
     }
 
@@ -343,6 +355,248 @@ public final class PipelineSamples {
         return pipeline("full-audit", "Full audit, four steps",
                 "BM25, kNN, hybrid, then a cited answer: every retriever in one run, for a full audit of a topic.",
                 List.of("rag", "audit", "hybrid"), steps);
+    }
+
+    /** A wide hybrid net, reordered on the query own terms, then a cited answer over the best eight. */
+    private static Map<String, Object> rerankedCitedAnswer() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> search = step("s1", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 20);
+        steps.add(search);
+        Map<String, Object> rerank = step("s2", "rerank");
+        rerank.put("top", 8);
+        steps.add(rerank);
+        Map<String, Object> answer = step("s3", "rag");
+        answer.put("limit", 8);
+        steps.add(answer);
+        return pipeline("reranked-cited-answer", "Reranked hybrid, cited answer",
+                "A twenty hit hybrid search, reordered on the query own terms with no model call, then a cited "
+                        + "answer over the best eight.",
+                List.of("rag", "rerank", "hybrid"), steps);
+    }
+
+    /** A wide keyword net, reordered, then a brief over the six that fit the question best. */
+    private static Map<String, Object> rerankedBrief() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> search = step("s1", "search");
+        search.put("mode", "text");
+        search.put("k", 25);
+        steps.add(search);
+        Map<String, Object> rerank = step("s2", "rerank");
+        rerank.put("top", 6);
+        steps.add(rerank);
+        Map<String, Object> llm = step("s3", "llm");
+        llm.put("prompt", "You are a research analyst. The six hits below were reordered so the ones that match "
+                + "\"{{query}}\" come first. Write a five sentence brief from them and name the documents you used."
+                + "\n\nHITS:\n{{hits}}");
+        steps.add(llm);
+        return pipeline("reranked-brief", "Reranked keyword search, brief",
+                "A twenty five hit keyword search, reordered on the query own terms, then a brief over the six best.",
+                List.of("brief", "rerank", "text"), steps);
+    }
+
+    /** The reranker alone: one search and one reorder, no model call at all. */
+    private static Map<String, Object> rerankOnly() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> search = step("s1", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 30);
+        steps.add(search);
+        Map<String, Object> rerank = step("s2", "rerank");
+        rerank.put("top", 10);
+        steps.add(rerank);
+        return pipeline("rerank-only", "Rerank only",
+                "A thirty hit hybrid search and one lexical reorder: the order the reranker produces, with no model "
+                        + "call and no embedding.",
+                List.of("smoke", "rerank", "retrieval"), steps);
+    }
+
+    /** Every retriever, then the reranker, then a cited answer over the best eight. */
+    private static Map<String, Object> deepAudit() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> text = step("s1", "search");
+        text.put("mode", "text");
+        text.put("k", 20);
+        steps.add(text);
+        Map<String, Object> semantic = step("s2", "search");
+        semantic.put("mode", "knn");
+        semantic.put("k", 20);
+        steps.add(semantic);
+        Map<String, Object> hybrid = step("s3", "search");
+        hybrid.put("mode", "hybrid");
+        hybrid.put("k", 20);
+        steps.add(hybrid);
+        Map<String, Object> rerank = step("s4", "rerank");
+        rerank.put("top", 8);
+        steps.add(rerank);
+        Map<String, Object> answer = step("s5", "rag");
+        answer.put("limit", 8);
+        steps.add(answer);
+        return pipeline("deep-audit", "Every retriever, reranked, cited answer",
+                "BM25, kNN and hybrid over a wide net, the hybrid list reordered, then a cited answer over the best "
+                        + "eight: the deepest chain the runner executes.",
+                List.of("rag", "rerank", "audit", "hybrid"), steps);
+    }
+
+    /** The task sharpened into a brief, a hybrid search, then the answer to the sharpened task. */
+    private static Map<String, Object> enhancedBrief() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> enhance = step("s1", "enhance");
+        enhance.put("style", "detailed");
+        steps.add(enhance);
+        Map<String, Object> search = step("s2", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 10);
+        steps.add(search);
+        Map<String, Object> llm = step("s3", "llm");
+        llm.put("prompt", "The task was sharpened for you:\n\n{{enhanced}}\n\nAnswer it from the hits below, and "
+                + "name the documents you used.\n\nHITS:\n{{hits}}");
+        steps.add(llm);
+        return pipeline("enhanced-brief", "Sharpened task, brief",
+                "The query rewritten into a detailed brief, a hybrid search, then the answer to the sharpened task.",
+                List.of("enhance", "brief", "hybrid"), steps);
+    }
+
+    /** The task sharpened, the expertise it needs ranked, then a critique in the fitting voice. */
+    private static Map<String, Object> expertisePanel() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> enhance = step("s1", "enhance");
+        enhance.put("style", "balanced");
+        steps.add(enhance);
+        Map<String, Object> expertise = step("s2", "expertise");
+        expertise.put("top", 5);
+        steps.add(expertise);
+        Map<String, Object> llm = step("s3", "llm");
+        llm.put("persona", "auto");
+        llm.put("prompt", "The task, sharpened for you:\n\n{{enhanced}}\n\nThe expertise areas that decide it, "
+                + "best first:\n\n{{input}}\n\nWrite a critique: what the task gets right, the three things it "
+                + "leaves out, and what to settle before any work starts.");
+        steps.add(llm);
+        return pipeline("expertise-panel", "Sharpened task, expertise, critique",
+                "The query sharpened, the expertise areas it needs ranked across the registry, then a critique "
+                        + "written as the top ranked persona.",
+                List.of("expertise", "critique", "persona"), steps);
+    }
+
+    /** The tags in scope, a search inside one tag path, then the questions it can already answer. */
+    private static Map<String, Object> tagQuestions() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        steps.add(step("s1", "tagCounts"));
+        Map<String, Object> search = step("s2", "search");
+        search.put("mode", "knn");
+        search.put("k", 8);
+        search.put("tags", List.of("{{query}}"));
+        steps.add(search);
+        Map<String, Object> llm = step("s3", "llm");
+        llm.put("json", true);
+        llm.put("prompt", "The hits below come from inside the tag \"{{query}}\". Answer with a JSON object of one "
+                + "key, questions: an array of five objects, each with a question these sources already answer and "
+                + "the number of the hit that answers it.\n\nHITS:\n{{hits}}");
+        steps.add(llm);
+        return pipeline("tag-questions", "Tag scope, five questions",
+                "The tag counts, a semantic search inside that tag path, then five questions the sources inside it "
+                        + "can already answer, as JSON.",
+                List.of("tags", "json", "knn"), steps);
+    }
+
+    /** A hybrid search, then the risks it names with a severity and a mitigation, as JSON. */
+    private static Map<String, Object> riskRegister() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> search = step("s1", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 15);
+        steps.add(search);
+        Map<String, Object> llm = step("s2", "llm");
+        llm.put("json", true);
+        llm.put("prompt", "From the hits below, answer with a JSON object of one key, risks: an array of objects with "
+                + "risk, severity (low, medium or high), evidence and mitigation. Only what the hits support.\n"
+                + "TOPIC: {{query}}\nHITS:\n{{hits}}");
+        steps.add(llm);
+        return pipeline("risk-register", "Risk register as JSON",
+                "A fifteen hit hybrid search, then every risk it names with a severity, its evidence and a "
+                        + "mitigation, as JSON.",
+                List.of("json", "risk", "hybrid"), steps);
+    }
+
+    /** A hybrid search, then the events it carries as one chronological timeline. */
+    private static Map<String, Object> timelineBrief() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> search = step("s1", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 12);
+        steps.add(search);
+        Map<String, Object> llm = step("s2", "llm");
+        llm.put("prompt", "Build a chronological timeline of \"{{query}}\" from the hits below: one line per event, "
+                + "oldest first, each line naming the document it came from. Where a date is not stated, say so "
+                + "instead of guessing.\n\nHITS:\n{{hits}}");
+        steps.add(llm);
+        return pipeline("timeline-brief", "Chronological timeline",
+                "A twelve hit hybrid search, then the events it carries as one timeline, oldest first, each line "
+                        + "naming its source.",
+                List.of("timeline", "brief", "hybrid"), steps);
+    }
+
+    /** The tags in scope, the hits, then the gaps neither of them covers. */
+    private static Map<String, Object> gapAnalysis() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        steps.add(step("s1", "tagCounts"));
+        Map<String, Object> search = step("s2", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 12);
+        steps.add(search);
+        Map<String, Object> llm = step("s3", "llm");
+        llm.put("prompt", "The tags in scope:\n{{tags}}\n\nThe hits:\n{{hits}}\n\nWrite a gap analysis of "
+                + "\"{{query}}\": what the corpus covers well, what it never covers, and the three questions a "
+                + "reader would still have to ask somewhere else.");
+        steps.add(llm);
+        return pipeline("gap-analysis", "Gap analysis",
+                "Tag counts, a hybrid search, then what the corpus covers, what it never covers and the questions "
+                        + "left open.",
+                List.of("gaps", "report", "tags"), steps);
+    }
+
+    /** Tags, hits, the reranker, then a digest of the six that fit the question best. */
+    private static Map<String, Object> rerankedDigest() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        steps.add(step("s1", "tagCounts"));
+        Map<String, Object> search = step("s2", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 20);
+        steps.add(search);
+        Map<String, Object> rerank = step("s3", "rerank");
+        rerank.put("top", 6);
+        steps.add(rerank);
+        Map<String, Object> llm = step("s4", "llm");
+        llm.put("prompt", "The tags in scope:\n{{tags}}\n\nThe six hits that fit \"{{query}}\" best, best "
+                + "first:\n{{hits}}\n\nWrite a one page digest: the finding, the evidence behind it, and the tag "
+                + "the next search should start from.");
+        steps.add(llm);
+        return pipeline("reranked-digest", "Tags, reranked hits, digest",
+                "Tag counts, a wide hybrid search, the reranker, then a digest of the six hits that fit the "
+                        + "question best.",
+                List.of("digest", "rerank", "tags"), steps);
+    }
+
+    /** A cited answer, then the actions it implies as JSON. */
+    private static Map<String, Object> nextActions() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> search = step("s1", "search");
+        search.put("mode", "hybrid");
+        search.put("k", 8);
+        steps.add(search);
+        Map<String, Object> answer = step("s2", "rag");
+        answer.put("limit", 8);
+        steps.add(answer);
+        Map<String, Object> llm = step("s3", "llm");
+        llm.put("json", true);
+        llm.put("prompt", "The answer below was written from the sources on \"{{query}}\". Read it and answer with a "
+                + "JSON object of one key, actions: an array of five objects, each with an action, who owns it and "
+                + "why it follows from the answer.\n\nANSWER:\n{{input}}");
+        steps.add(llm);
+        return pipeline("next-actions", "Cited answer, then the actions",
+                "A cited answer, then the five actions it implies with an owner and a reason each, as JSON.",
+                List.of("json", "actions", "rag"), steps);
     }
 
     /** One sample document, with the four fields every stored pipeline carries. */

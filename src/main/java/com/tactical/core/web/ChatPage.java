@@ -5,11 +5,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * GET /chat - the chat page. It carries the two things a browser needs to talk to the service: a
- * selector for the LLM endpoint index (changing it activates that host) and a conversation whose
- * every turn is stored by POST /api/chat/conversation, so the thread lives in the cluster and a
- * follow-up continues it. Nothing else is on the page - no persona picker, no settings - so it
- * stays a thin front end over the two endpoints it names.
+ * GET /chat - the chat page. It carries the four things a browser needs to talk to the service: a
+ * selector for the LLM endpoint index (changing it activates that host), a voice selector over the
+ * persona registry read from GET /api/personas, a picker over the stored conversations read from
+ * GET /api/chat/conversation, and a new button that starts a thread which is not stored yet. Every
+ * turn streams from POST /api/chat/stream and is then stored by POST /api/chat/conversation with
+ * reply=false, so the thread lives in the cluster and a follow-up continues it.
  */
 @RestController
 public class ChatPage {
@@ -68,8 +69,9 @@ button {
 }
 button:hover:not(:disabled) { background: #00ffcc; color: #000; box-shadow: 0 0 16px rgba(0,255,204,0.5); }
 button:disabled { opacity: 0.4; cursor: not-allowed; }
-#clear { border-color: rgba(255,51,51,0.6); color: #ff6b6b; }
-#clear:hover { background: #ff3333; color: #fff; box-shadow: 0 0 16px rgba(255,51,51,0.45); }
+#new { padding: 6px 14px; font-size: 11px; }
+#conversation { max-width: 300px; }
+#persona { max-width: 240px; }
 #status { font-size: 12px; letter-spacing: 1px; color: rgba(0,255,204,0.65); }
 @media (max-width: 620px) {
   body { font-size: 14px; }
@@ -85,6 +87,15 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
     <select id="endpoint"></select>
     <span id="hostnote">loading the endpoint index ...</span>
   </div>
+  <div class="host">
+    <label for="persona">voice</label>
+    <select id="persona"></select>
+  </div>
+  <div class="host">
+    <label for="conversation">thread</label>
+    <select id="conversation"></select>
+    <button id="new" type="button" title="Start a new conversation">new</button>
+  </div>
 </header>
 <main id="thread">
   <div class="empty" id="empty">No turns yet. Pick a host, then ask it anything.</div>
@@ -93,7 +104,6 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   <textarea id="prompt" rows="2" placeholder="Ask the active host ... (Enter sends, Shift+Enter adds a line)"></textarea>
   <div class="actions">
     <button id="send" type="submit">send</button>
-    <button id="clear" type="button">clear</button>
     <span id="status"></span>
   </div>
 </form>
@@ -106,6 +116,35 @@ var select = document.getElementById('endpoint');
 var statusLine = document.getElementById('status');
 var sendButton = document.getElementById('send');
 var hostNote = document.getElementById('hostnote');
+var conversationSelect = document.getElementById('conversation');
+var personaSelect = document.getElementById('persona');
+var history = [];
+
+/* The voice picker: every imported persona, and the default voice as the first option */
+async function loadPersonas() {
+  try {
+    var response = await fetch('/api/personas');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    var rows = await response.json();
+    personaSelect.innerHTML = '';
+    var fallback = document.createElement('option');
+    fallback.value = '';
+    fallback.textContent = 'auto (default voice)';
+    personaSelect.appendChild(fallback);
+    (rows || []).forEach(function (row) {
+      var option = document.createElement('option');
+      option.value = row.id;
+      option.textContent = row.name || row.id;
+      personaSelect.appendChild(option);
+    });
+  } catch (error) {
+    personaSelect.innerHTML = '';
+    var only = document.createElement('option');
+    only.value = '';
+    only.textContent = 'auto (default voice)';
+    personaSelect.appendChild(only);
+  }
+}
 
 /* The endpoint index: one option per host, the active one selected, its base URL underneath */
 async function loadHosts() {
@@ -159,16 +198,127 @@ function bubble(role, text) {
   return body;
 }
 
-/* The stored thread's last answer: the reply the service appended to the turn just sent */
-function lastAnswer(conversation) {
-  var messages = conversation && conversation.messages ? conversation.messages : [];
-  for (var index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === 'assistant') return messages[index].content || '';
+/* The stored threads: one option each, with a first option for a conversation not yet stored */
+function threadLabel(conversation) {
+  var messages = conversation.messages || [];
+  var first = '';
+  for (var index = 0; index < messages.length; index += 1) {
+    if (messages[index].role === 'user') { first = messages[index].content || ''; break; }
   }
-  return '';
+  if (!first) first = conversation.id || 'conversation';
+  if (first.length > 52) first = first.slice(0, 52) + '...';
+  return first;
 }
 
-/* Every turn is stored by POST /api/chat/conversation, which answers it and appends the reply */
+async function loadConversations(keep) {
+  try {
+    var response = await fetch('/api/chat/conversation?limit=40');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    var body = await response.json();
+    var rows = body.data || [];
+    conversationSelect.innerHTML = '';
+    var fresh = document.createElement('option');
+    fresh.value = '';
+    fresh.textContent = 'new conversation';
+    conversationSelect.appendChild(fresh);
+    rows.forEach(function (row) {
+      var option = document.createElement('option');
+      option.value = row.id;
+      option.textContent = threadLabel(row);
+      conversationSelect.appendChild(option);
+    });
+    conversationSelect.value = keep || '';
+    return rows;
+  } catch (error) {
+    conversationSelect.innerHTML = '';
+    var fallback = document.createElement('option');
+    fallback.value = '';
+    fallback.textContent = 'new conversation';
+    conversationSelect.appendChild(fallback);
+    return [];
+  }
+}
+
+/* The thread area: the stored turns of one conversation, or the note a fresh one starts with */
+function showEmpty() {
+  var note = document.createElement('div');
+  note.className = 'empty';
+  note.id = 'empty';
+  note.textContent = 'No turns yet. Pick a host, then ask it anything.';
+  thread.appendChild(note);
+}
+
+function renderThread(messages) {
+  thread.innerHTML = '';
+  history = messages.map(function (message) {
+    return { role: message.role === 'user' ? 'user' : 'assistant', content: message.content || '' };
+  });
+  if (!messages.length) {
+    showEmpty();
+    return;
+  }
+  messages.forEach(function (message) {
+    bubble(message.role === 'user' ? 'user' : 'assistant', message.content || '');
+  });
+  thread.scrollTop = thread.scrollHeight;
+}
+
+/* Opening a stored thread reads it back; the next turn appends to the same id */
+async function openConversation(id) {
+  if (!id) {
+    startNew();
+    return;
+  }
+  statusLine.textContent = 'opening ' + id + ' ...';
+  try {
+    var response = await fetch('/api/chat/conversation/' + encodeURIComponent(id));
+    var conversation = await response.json();
+    if (!response.ok) {
+      throw new Error((conversation && conversation.error && conversation.error.message) || 'HTTP ' + response.status);
+    }
+    conversationId = conversation.id || id;
+    conversationSelect.value = conversationId;
+    if (conversation.persona) personaSelect.value = conversation.persona;
+    renderThread(conversation.messages || []);
+    statusLine.textContent = (conversation.persona || 'default voice') + ' / ' + (conversation.model || 'default model');
+  } catch (error) {
+    statusLine.textContent = 'could not open: ' + error.message;
+    conversationSelect.value = conversationId || '';
+  }
+}
+
+/* A new conversation: nothing is stored until its first turn is sent */
+function startNew() {
+  conversationId = null;
+  renderThread([]);
+  statusLine.textContent = '';
+  conversationSelect.value = '';
+  prompt.focus();
+}
+
+/* The finished pair is stored with reply=false: the turns are kept and no second model call is made */
+async function store(turns, answer) {
+  var created = !conversationId;
+  var url = conversationId
+    ? '/api/chat/conversation/' + encodeURIComponent(conversationId)
+    : '/api/chat/conversation';
+  var messages = [{ role: 'user', content: turns[turns.length - 1].content }];
+  if (answer) messages.push({ role: 'assistant', content: answer });
+  var response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reply: false, messages: messages })
+  });
+  var conversation = await response.json();
+  if (!response.ok) {
+    throw new Error((conversation && conversation.error && conversation.error.message) || 'HTTP ' + response.status);
+  }
+  conversationId = conversation.id || conversationId;
+  if (created) loadConversations(conversationId);
+}
+
+/* The answer streams in from /api/chat/stream, one delta at a time, and the stored thread is
+   written afterwards, so the page shows the words as the host produces them */
 async function send() {
   var text = prompt.value.trim();
   if (!text || busy) return;
@@ -178,27 +328,51 @@ async function send() {
   var empty = document.getElementById('empty');
   if (empty) empty.remove();
   bubble('user', text);
-  var box = bubble('assistant', 'thinking ...');
-  statusLine.textContent = conversationId ? 'appending to ' + conversationId : 'new conversation';
+  var box = bubble('assistant', '');
+  var turns = history.concat([{ role: 'user', content: text }]);
+  var answer = '';
+  statusLine.textContent = 'streaming from ' + select.value + ' ...';
   try {
-    var url = conversationId
-      ? '/api/chat/conversation/' + encodeURIComponent(conversationId)
-      : '/api/chat/conversation';
-    var response = await fetch(url, {
+    var request = { messages: turns };
+    if (personaSelect.value) request.persona = personaSelect.value;
+    var response = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ role: 'user', content: text }] })
+      body: JSON.stringify(request)
     });
-    var conversation = await response.json();
-    if (!response.ok) {
-      throw new Error((conversation && conversation.error && conversation.error.message) || 'HTTP ' + response.status);
+    if (!response.ok || !response.body) throw new Error('HTTP ' + response.status);
+    var reader = response.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = '';
+    while (true) {
+      var chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      var cut = buffer.indexOf(String.fromCharCode(10, 10));
+      while (cut >= 0) {
+        var frame = buffer.slice(0, cut).trim();
+        buffer = buffer.slice(cut + 2);
+        cut = buffer.indexOf(String.fromCharCode(10, 10));
+        if (frame.indexOf('data:') !== 0) continue;
+        var payload = JSON.parse(frame.slice(5).trim());
+        if (payload.error) throw new Error(payload.error);
+        if (payload.delta) {
+          answer += payload.delta;
+          box.textContent = answer;
+          thread.scrollTop = thread.scrollHeight;
+        }
+        if (payload.done) {
+          statusLine.textContent = (payload.persona || personaSelect.value || 'default voice')
+            + ' / ' + (payload.tokens || 0) + ' tokens';
+        }
+      }
     }
-    conversationId = conversation.id || conversationId;
-    box.textContent = lastAnswer(conversation) || '(the host returned no answer)';
-    statusLine.textContent = (conversation.persona || 'no persona') + ' / ' + (conversation.model || 'default model');
+    if (!answer) box.textContent = '(the host returned no answer)';
+    history = answer ? turns.concat([{ role: 'assistant', content: answer }]) : turns;
+    await store(turns, answer);
   } catch (error) {
-    box.textContent = 'Request failed: ' + error.message;
-    statusLine.textContent = 'failed';
+    if (!answer) box.textContent = 'Request failed: ' + error.message;
+    statusLine.textContent = 'failed: ' + error.message;
   } finally {
     thread.scrollTop = thread.scrollHeight;
     busy = false;
@@ -220,21 +394,26 @@ document.getElementById('composer').addEventListener('submit', function (event) 
   send();
 });
 
-/* Clear forgets the thread, so the next turn starts a fresh conversation */
-document.getElementById('clear').addEventListener('click', function () {
-  conversationId = null;
-  thread.innerHTML = '';
-  var note = document.createElement('div');
-  note.className = 'empty';
-  note.id = 'empty';
-  note.textContent = 'No turns yet. Pick a host, then ask it anything.';
-  thread.appendChild(note);
-  statusLine.textContent = '';
-  prompt.focus();
+/* The thread picker opens a stored conversation; new starts one that is not stored yet */
+conversationSelect.addEventListener('change', function () {
+  openConversation(conversationSelect.value);
 });
 
-loadHosts();
-prompt.focus();
+document.getElementById('new').addEventListener('click', function () {
+  startNew();
+});
+
+/* On load the newest stored conversation is opened again, so a reload continues where it left off;
+   a service with no stored thread yet starts on a new one */
+async function boot() {
+  await loadHosts();
+  await loadPersonas();
+  var rows = await loadConversations();
+  if (rows.length) openConversation(rows[0].id);
+  prompt.focus();
+}
+
+boot();
 </script>
 </body>
 </html>

@@ -38,6 +38,10 @@ public final class PipelineComponents {
         out.add(component("search.tags", "Tag scoped search", "kNN restricted to the documents carrying a tag path",
                 "POST", "/api/search", List.of("k", "cores", "tags"),
                 steps(step("search", Map.of("mode", "knn", "k", 5, "tags", List.of("{{query}}"))))));
+        out.add(component("rerank.top", "Rerank the hits",
+                "Reorders the hits of the search before it on the query's own terms and keeps the best ones, so the answer reads the right sources",
+                "POST", "/api/rag/synthesize", List.of("top", "k"),
+                steps(step("rerank", Map.of("top", 8)))));
         out.add(component("tags.counts", "Tag counts", "The tags in scope with how many documents carry each",
                 "POST", "/api/search/tags", List.of("cores"),
                 steps(step("tagCounts", Map.of()))));

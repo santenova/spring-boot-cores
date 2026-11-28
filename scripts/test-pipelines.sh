@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The eighteen seeded sample pipelines, and nothing else: no ingest, no personas, no fixtures. This
+# The thirty seeded sample pipelines, and nothing else: no ingest, no personas, no fixtures. This
 # script answers one question - does the pipeline layer run every shape it publishes - so it can
 # be pointed at a service whose documents and core are already in place.
 #
@@ -23,7 +23,7 @@ trap 'rm -rf "$TMP"' EXIT
 # Every run is bounded, so a pipeline that hangs fails on its own instead of holding the sheet open
 curl() { command curl -sS --max-time "$TIMEOUT" "$@"; }
 
-# The eighteen samples, in the order /api/help prints them
+# The thirty samples, in the order /api/help prints them
 PIPELINES=(
   hybrid-cited-answer   # hybrid search, then a cited answer: the shortest useful run
   bm25-brief            # keyword search, then a written brief over the six hits
@@ -43,6 +43,18 @@ PIPELINES=(
   full-audit            # BM25, kNN, hybrid and a cited answer in one four step run
   embedding-benchmark   # every embedding model of the LLM endpoint index timed: the fastest first
   embed-then-ingest     # the fastest embedding model activated, then two cores built from topics
+  reranked-cited-answer # a 20 hit hybrid net, reordered on the query terms, answered from the best eight
+  reranked-brief        # a 25 hit keyword net, reordered, then a brief over the six best
+  rerank-only           # one wide search and the reorder alone: no model call, no embedding
+  deep-audit            # BM25, kNN, hybrid, the reranker, then a cited answer: five steps
+  enhanced-brief        # the query sharpened into a brief, a hybrid search, then the answer
+  expertise-panel       # the query sharpened, the expertise ranked, then a critique in that voice
+  tag-questions         # tag counts, a search inside the tag path, then five questions, as JSON
+  risk-register         # every risk with a severity, its evidence and a mitigation, as JSON
+  timeline-brief        # the events the hits carry, as one timeline, oldest first
+  gap-analysis          # tag counts and hits, then what the corpus never covers
+  reranked-digest       # tag counts, a wide net, the reranker, then a one page digest
+  next-actions          # a cited answer, then the five actions it implies, as JSON
 )
 
 pass=0
@@ -88,7 +100,7 @@ fi
 seed=$(curl -o "$TMP/seed.out" -w '%{http_code}' -X POST "$BASE/api/pipeline/seed" \
   -H 'Content-Type: application/json' -d '{}')
 if [ "$seed" = "200" ]; then
-  printf 'Seed: the eighteen samples are in place\n'
+  printf 'Seed: the thirty samples are in place\n'
 else
   printf 'Seed: HTTP %s - the stored pipelines are used as they are\n' "$seed"
 fi

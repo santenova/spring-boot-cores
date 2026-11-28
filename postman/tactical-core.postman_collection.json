@@ -1565,7 +1565,7 @@
     },
     {
       "name": "12 Pipelines",
-      "description": "A pipeline is a JSON document in knowledge_pipelines: an ordered list of searches, tag counts, cited answers, model passes, embedding benchmarks, directory imports and core ingests. Eighteen samples are seeded.",
+      "description": "A pipeline is a JSON document in knowledge_pipelines: an ordered list of searches, tag counts, cited answers, model passes, embedding benchmarks, directory imports and core ingests. Thirty samples are seeded.",
       "item": [
         {
           "name": "List pipelines",
@@ -1598,7 +1598,7 @@
               }
             ],
             "url": "{{baseUrl}}/api/pipeline/seed",
-            "description": "Writes the eighteen sample pipelines; replace=true rewrites the ones already stored",
+            "description": "Writes the thirty sample pipelines; replace=true rewrites the ones already stored",
             "body": {
               "mode": "raw",
               "raw": "{}",

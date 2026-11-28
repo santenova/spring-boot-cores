@@ -30,6 +30,7 @@ public class IngestService {
         String snippet;
         final Set<String> tags = new LinkedHashSet<>();
         double[] vector;
+        String hash;
     }
 
     private final EsClient es;
@@ -111,9 +112,25 @@ public class IngestService {
         if (skipOneTag && untagged > 0) {
             log.add("Skipped " + untagged + " documents that yielded no tag");
         }
+        // A document whose content hash is already stored in the core is left alone: only what
+        // changed is embedded and written again, so a rebuild costs the delta, not the wide net
+        Map<String, String> stored = storedHashes(indexName, docs);
+        List<Doc> changed = new ArrayList<>();
+        int unchanged = 0;
+        for (Doc doc : docs) {
+            doc.hash = hash(doc);
+            if (doc.hash.equals(stored.get(docId(doc)))) {
+                unchanged++;
+                continue;
+            }
+            changed.add(doc);
+        }
+        if (unchanged > 0) {
+            log.add("Skipped " + unchanged + " unchanged documents - only what changed is re-embedded");
+        }
         int vectors = 0;
         if (withVectors) {
-            for (Doc doc : docs) {
+            for (Doc doc : changed) {
                 try {
                     doc.vector = embeddings.embed(embeddingText(doc));
                     vectors++;
@@ -122,7 +139,7 @@ public class IngestService {
                 }
             }
         }
-        int[] counts = bulk(indexName, docs);
+        int[] counts = bulk(indexName, changed);
         log.add("Indexed " + counts[0] + ", rejected " + counts[1] + ", vectors " + vectors);
         return new IngestResult(indexName, log, counts[0], counts[1], vectors);
     }
@@ -233,6 +250,7 @@ public class IngestService {
             body.put("url", doc.url);
             body.put("snippet", doc.snippet);
             body.put("scraped_at", Instant.now().toString());
+            body.put("content_hash", doc.hash);
             if (doc.vector != null) {
                 body.put("embedding", doc.vector);
             }
@@ -255,6 +273,45 @@ public class IngestService {
             }
         }
         return new int[]{ok, failed};
+    }
+
+    /**
+     * The content hashes already stored in the core, by document id. A core that does not exist
+     * yet, or a cluster that cannot be read, answers with none, so nothing is skipped then.
+     */
+    private Map<String, String> storedHashes(String indexName, List<Doc> docs) {
+        Map<String, String> hashes = new LinkedHashMap<>();
+        if (docs.isEmpty() || es.raw("HEAD", "/" + EsClient.enc(indexName), null).status() != 200) {
+            return hashes;
+        }
+        List<String> ids = new ArrayList<>();
+        for (Doc doc : docs) {
+            ids.add(docId(doc));
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("size", ids.size());
+        body.put("_source", List.of("content_hash"));
+        body.put("query", Map.of("ids", Map.of("values", ids)));
+        try {
+            JsonNode json = es.post("/" + EsClient.enc(indexName) + "/_search", body);
+            for (JsonNode hit : json.path("hits").path("hits")) {
+                hashes.put(hit.path("_id").asText(""), hit.path("_source").path("content_hash").asText(""));
+            }
+        } catch (RuntimeException error) {
+            return hashes;
+        }
+        return hashes;
+    }
+
+    /** A hash of what the core stores of one document: its title and its snippet. */
+    private static String hash(Doc doc) {
+        String text = doc.title + "|" + doc.snippet;
+        long value = 0xcbf29ce484222325L;
+        for (int i = 0; i < text.length(); i++) {
+            value ^= text.charAt(i);
+            value *= 0x100000001b3L;
+        }
+        return Long.toUnsignedString(value, 16);
     }
 
     /** Stable id from the document address, so a document hit by several queries is updated. */

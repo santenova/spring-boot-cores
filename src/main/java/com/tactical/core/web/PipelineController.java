@@ -48,8 +48,8 @@ public class PipelineController {
     public Map<String, Object> components() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("index", PipelineService.PIPELINE_INDEX);
-        body.put("stepTypes", List.of("search", "tagCounts", "rag", "llm", "enhance", "expertise",
-                "embedding"));
+        body.put("stepTypes", List.of("search", "tagCounts", "rerank", "rag", "llm", "enhance",
+                "expertise", "embedding"));
         body.put("placeholders", List.of("{{query}}", "{{hits}}", "{{tags}}", "{{input}}"));
         body.put("addTo", "POST /api/pipeline/{id}/steps with {\"component\": key} or "
                 + "{\"endpoint\": \"POST /api/search\"}");
@@ -58,7 +58,7 @@ public class PipelineController {
     }
 
     @PostMapping("/seed")
-    /** Writes the eighteen sample pipelines; replace=true rewrites the ones already stored. */
+    /** Writes the thirty sample pipelines; replace=true rewrites the ones already stored. */
     public Map<String, Object> seed(@RequestBody(required = false) Map<String, Object> body) {
         boolean replace = body != null && Boolean.TRUE.equals(body.get("replace"));
         return pipelines.seed(replace);

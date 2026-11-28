@@ -10,9 +10,11 @@
 #   scripts/verify.sh http://host:8080 mycore
 #   VERIFY_QUERY="microplastics in marine food webs and marine conservation" scripts/verify.sh
 #
-# Every pipeline prints PASS or FAIL with its HTTP status, and a failure echoes the cluster's
-# own error message underneath. The run stops at once when the service does not answer at all,
-# and the last lines list every pipeline that failed. The exit code is the number of failures.
+# Every check prints PASS or FAIL with its HTTP status, the time the request took and a one-line
+# digest of the answer it got back; a failure echoes the cluster's own error message underneath.
+# Every section closes with its own tally, and the run ends with a table of the sections, the total
+# time, the request count and the slowest call. The run stops at once when the service does not
+# answer at all. The exit code is the number of failures.
 set -u
 
 BASE="${1:-http://localhost:8080}"
@@ -28,21 +30,95 @@ pass=0
 fail=0
 FAILED=""
 
-say() { printf '\n== %s ==\n' "$*"; }
+# The run reports itself: every request prints its status, the time it took and a one-line digest
+# of the answer, every section closes with its own tally, and the table the run ends with is the
+# whole installation - so a PASS line says what came back, not only that something did.
+SECTION_NAMES=()
+SECTION_PASS=()
+SECTION_FAIL=()
+SECTION_SECS=()
+CUR_NAME=""
+CUR_PASS=0
+CUR_FAIL=0
+CUR_START=0
+REQUESTS=0
+STARTED=$(date +%s)
+: > "$TMP/timings"
+
+say() {
+  close_section
+  CUR_NAME="$*"
+  CUR_PASS=0
+  CUR_FAIL=0
+  CUR_START=$(date +%s)
+  printf '\n== %s ==\n' "$*"
+}
+
+# Closes the open section: its tally now, its row in the table the run ends with.
+close_section() {
+  [ -n "$CUR_NAME" ] || return 0
+  local spent=$(( $(date +%s) - CUR_START ))
+  printf '  -- %s passed, %s failed in %ss\n' "$CUR_PASS" "$CUR_FAIL" "$spent"
+  # the table carries the number and the title, not the sentence explaining the section
+  SECTION_NAMES+=("${CUR_NAME%% - *}")
+  SECTION_PASS+=("$CUR_PASS")
+  SECTION_FAIL+=("$CUR_FAIL")
+  SECTION_SECS+=("$spent")
+}
+
+# The answer on one line, cut where it stops being readable: what a PASS actually returned.
+digest() { # digest <file>
+  [ -s "$1" ] || return 0
+  tr -d '\r\n' < "$1" | tr -s ' ' | cut -c1-150
+}
+
+# A request answers "200 1.84": the status is the first word, the time the rest of it.
+status() { printf '%s' "${1%% *}"; }
+
+secs() { # secs <status and time> - "1.84s", and nothing when the call carried no time
+  case "$1" in
+    *" "*) printf '%ss' "${1#* }" ;;
+    *) printf '' ;;
+  esac
+}
+
+report() { # report <PASS|FAIL> <label> <detail> <status and time> <file> [no digest]
+  local mark="$1" label="$2" detail="$3" stat="$4" file="$5" spent
+  spent="$(secs "$stat")"
+  if [ "$mark" = "PASS" ]; then
+    pass=$((pass + 1))
+    CUR_PASS=$((CUR_PASS + 1))
+  else
+    fail=$((fail + 1))
+    CUR_FAIL=$((CUR_FAIL + 1))
+    FAILED="$FAILED $label"
+  fi
+  case "$(status "$stat")" in
+    [0-9][0-9][0-9]) REQUESTS=$((REQUESTS + 1)) ;;
+  esac
+  if [ -n "$spent" ]; then
+    printf '%s %s\n' "${spent%s}" "$label" >> "$TMP/timings"
+  fi
+  printf '  %s  %-20s %-4s %-8s %s\n' "$mark" "$label" "$(status "$stat")" "$spent" "$detail"
+  if [ "$mark" = "PASS" ]; then
+    if [ -z "${6:-}" ] && [ -s "$file" ]; then
+      printf '        %s\n' "$(digest "$file")"
+    fi
+  else
+    # a failure shows the cluster's own message, cut so one long answer stays readable
+    sed -n '1,6p' "$file" 2>/dev/null | cut -c1-400 | sed 's/^/          /'
+  fi
+}
 
 # Every request is bounded, so an endpoint that never answers fails its own pipeline instead
 # of holding the whole run open. Raise VERIFY_TIMEOUT on a slow model host.
-curl() { command curl -sS --max-time "$TIMEOUT" "$@"; }
+curl() { command curl -sS --max-time "$TIMEOUT" "$@" -w '%{http_code} %{time_total}'; }
 
-check() { # check <label> <status> <detail>
-  if [ "$2" = "200" ]; then
-    pass=$((pass + 1))
-    printf '  PASS  %-16s %s\n' "$1" "$3"
+check() { # check <label> <status and time> <detail>
+  if [ "$(status "$2")" = "200" ]; then
+    report PASS "$1" "$3" "$2" "$TMP/$1.out"
   else
-    fail=$((fail + 1))
-    FAILED="$FAILED $1"
-    printf '  FAIL  %-16s %s (HTTP %s)\n' "$1" "$3" "$2"
-    sed -n '1,6p' "$TMP/$1.out" 2>/dev/null | sed 's/^/          /'
+    report FAIL "$1" "$3" "$2" "$TMP/$1.out"
   fi
 }
 
@@ -76,42 +152,26 @@ put() { # put <label> <path> <json> - an update replaces the definition, so it i
 # expect asserts a pattern is present in a saved response; absent asserts it is not.
 expect() { # expect <label> <file> <pattern> <what>
   if grep -q -- "$3" "$2" 2>/dev/null; then
-    pass=$((pass + 1))
-    printf '  PASS  %-16s %s\n' "$1" "$4"
+    report PASS "$1" "$4" "-" "$2" quiet
   else
-    fail=$((fail + 1))
-    FAILED="$FAILED $1"
-    printf '  FAIL  %-16s %s\n' "$1" "$4"
-    sed -n '1,6p' "$2" 2>/dev/null | sed 's/^/          /'
-    printf '\n'
+    report FAIL "$1" "$4" "-" "$2"
+    printf '        (no "%s" in the answer above)\n' "$3"
   fi
 }
 
 absent() { # absent <label> <file> <pattern> <what>
   if grep -q -- "$3" "$2" 2>/dev/null; then
-    fail=$((fail + 1))
-    FAILED="$FAILED $1"
-    printf '  FAIL  %-16s %s\n' "$1" "$4"
-    sed -n '1,6p' "$2" 2>/dev/null | sed 's/^/          /'
-    printf '\n'
+    report FAIL "$1" "$4" "-" "$2"
+    printf '        ("%s" was in the answer and should not have been)\n' "$3"
   else
-    pass=$((pass + 1))
-    printf '  PASS  %-16s %s\n' "$1" "$4"
+    report PASS "$1" "$4" "-" "$2" quiet
   fi
 }
 
-check_any() { # check_any <label> <status> <detail> - any 2xx passes, the job's 202 included
-  case "$2" in
-    2??)
-      pass=$((pass + 1))
-      printf '  PASS  %-16s %s (HTTP %s)\n' "$1" "$3" "$2"
-      ;;
-    *)
-      fail=$((fail + 1))
-      FAILED="$FAILED $1"
-      printf '  FAIL  %-16s %s (HTTP %s)\n' "$1" "$3" "$2"
-      sed -n '1,6p' "$TMP/$1.out" 2>/dev/null | sed 's/^/          /'
-      ;;
+check_any() { # check_any <label> <status and time> <detail> - any 2xx passes, the job's 202 included
+  case "$(status "$2")" in
+    2??) report PASS "$1" "$3" "$2" "$TMP/$1.out" ;;
+    *) report FAIL "$1" "$3" "$2" "$TMP/$1.out" ;;
   esac
 }
 
@@ -129,12 +189,12 @@ del() { # del <label> <path>
 }
 
 say "0  Preflight - does the service answer at all"
-if ! curl -o "$TMP/preflight.out" "$BASE/api/health"; then
+if ! curl -o "$TMP/preflight.out" "$BASE/api/health" >/dev/null; then
   printf '  FAIL  %-16s no answer from %s\n' "preflight" "$BASE"
   printf '          start the jar, or name the host: scripts/verify.sh http://host:8080 mycore\n'
   exit 1
 fi
-printf '  PASS  %-16s %s/api/health\n' "preflight" "$BASE"
+report PASS "preflight" "$BASE/api/health" "-" "" quiet
 
 say "1  Installation - the service, both dependencies, and the LLM endpoint index"
 # the root a browser opens: the API documentation page, not a JSON envelope
@@ -245,26 +305,18 @@ post text-seo /api/text/transform '{"text":"Our survey covers twelve beaches.","
 # a focus the mode does not carry is refused with the list of the ones it does
 code=$(curl -sS -o "$TMP/text-focus-refused.out" -w '%{http_code}' -X POST "$BASE/api/text/transform" \
   -H 'Content-Type: application/json' -d '{"text":"Hello","mode":"correct","focus":"nonsense"}')
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "text-focus-refused" "an unknown focus is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "text-focus-refused" "an unknown focus is refused" "$code" "$TMP/text-focus-refused.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED text-focus-refused"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "text-focus-refused" "expected 400 for an unknown focus" "$code"
-  sed -n '1,6p' "$TMP/text-focus-refused.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "text-focus-refused" "expected 400 for an unknown focus" "$code" "$TMP/text-focus-refused.out"
 fi
 # translate with no target is refused with the list of modes instead of guessing a language
 code=$(curl -sS -o "$TMP/text-refused.out" -w '%{http_code}' -X POST "$BASE/api/text/transform" \
   -H 'Content-Type: application/json' -d '{"text":"Hello","mode":"translate"}')
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "text-refused" "translate with no target is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "text-refused" "translate with no target is refused" "$code" "$TMP/text-refused.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED text-refused"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "text-refused" "expected 400 for translate with no target" "$code"
-  sed -n '1,6p' "$TMP/text-refused.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "text-refused" "expected 400 for translate with no target" "$code" "$TMP/text-refused.out"
 fi
 
 say "3c Prompt enhancement - one rough prompt rewritten, and a blank one refused"
@@ -276,14 +328,10 @@ expect prompt-expanded "$TMP/prompt-expand.out" '"expanded"' "the answer carries
 # a blank prompt is refused rather than sent to the model
 code=$(curl -sS -o "$TMP/prompt-refused.out" -w '%{http_code}' -X POST "$BASE/api/prompt/enhance" \
   -H 'Content-Type: application/json' -d '{"prompt":""}')
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "prompt-refused" "a blank prompt is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "prompt-refused" "a blank prompt is refused" "$code" "$TMP/prompt-refused.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED prompt-refused"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "prompt-refused" "expected 400 for a blank prompt" "$code"
-  sed -n '1,6p' "$TMP/prompt-refused.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "prompt-refused" "expected 400 for a blank prompt" "$code" "$TMP/prompt-refused.out"
 fi
 
 say "3d Persona routing - which imported persona should answer this prompt"
@@ -296,14 +344,10 @@ expect persona-route-reply "$TMP/persona-route.out" '"answer":"' "the prompt was
 # a blank prompt is refused rather than routed to whatever is first in the registry
 code=$(curl -sS -o "$TMP/route-refused.out" -w '%{http_code}' -X POST "$BASE/api/personas/route" \
   -H 'Content-Type: application/json' -d '{"prompt":"  "}')
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "route-refused" "a blank prompt is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "route-refused" "a blank prompt is refused" "$code" "$TMP/route-refused.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED route-refused"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "route-refused" "expected 400 for a blank prompt" "$code"
-  sed -n '1,6p' "$TMP/route-refused.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "route-refused" "expected 400 for a blank prompt" "$code" "$TMP/route-refused.out"
 fi
 
 say "3e Solution - the task sharpened, its expertise areas ranked, then the solution"
@@ -323,15 +367,33 @@ absent solution-trace "$TMP/solution.out" '"steps"' "the run trace is left out o
 # a blank task is refused rather than sent to the model
 code=$(curl -sS -o "$TMP/solution-refused.out" -w '%{http_code}' -X POST "$BASE/api/solution" \
   -H 'Content-Type: application/json' -d '{"task":""}')
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "solution-refused" "a blank task is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "solution-refused" "a blank task is refused" "$code" "$TMP/solution-refused.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED solution-refused"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "solution-refused" "expected 400 for a blank task" "$code"
-  sed -n '1,6p' "$TMP/solution-refused.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "solution-refused" "expected 400 for a blank task" "$code" "$TMP/solution-refused.out"
 fi
+
+say "3f Prompt versions - a prompt, two more revisions, a rollback, then its history"
+post prompt-create /api/prompts '{"name":"Verify brief","category":"science","tags":["verify","brief"],"content":"Write three sentences on the topic for the conservation board.","note":"first draft"}'
+post prompt-version /api/prompts/verify-brief/versions '{"content":"Write four sentences on the topic, naming the species.","note":"name the species"}'
+post prompt-quiet /api/prompts/verify-brief/versions '{"content":"Write two sentences for a beach clean-up crew.","note":"crew version","activate":false}'
+expect prompt-kept "$TMP/prompt-quiet.out" '"active":2' "activate false stores the revision without switching the prompt to it"
+get prompt-active /api/prompts/verify-brief/active
+expect prompt-active-text "$TMP/prompt-active.out" '"version":2' "the active revision is the one the last edit made"
+get prompt-history /api/prompts/verify-brief/versions
+expect prompt-count "$TMP/prompt-history.out" '"count":3' "the history keeps all three revisions"
+post prompt-activate /api/prompts/verify-brief/activate '{"version":1}'
+expect prompt-rollback "$TMP/prompt-activate.out" '"active":1' "the rollback points the prompt back at the first revision"
+get prompt-version-one /api/prompts/verify-brief/versions/1
+expect prompt-version-text "$TMP/prompt-version-one.out" '"content"' "one revision reads back by its number"
+code=$(curl -o "$TMP/prompt-dup.out" -w '%{http_code}' -X POST "$BASE/api/prompts" \
+  -H 'Content-Type: application/json' -d '{"name":"Verify brief","content":"again"}')
+if [ "$(status "$code")" = "409" ]; then
+  report PASS "prompt-dup" "a second prompt of the same id is refused, so text is added as a version" "$code" "$TMP/prompt-dup.out" quiet
+else
+  report FAIL "prompt-dup" "expected 409 for an existing id" "$code" "$TMP/prompt-dup.out"
+fi
+del prompt-delete /api/prompts/verify-brief
 
 say "4  Cores - the list the UI shows"
 get cores /api/cores
@@ -344,7 +406,7 @@ curl -sS -o "$TMP/samples.out" -X POST "$BASE/api/samples/import" \
 post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
 # embed is off, so the core carries no vector field yet: the mapping says so, the repair adds it
 code=$(curl -sS -o "$TMP/mapping.out" -w '%{http_code}' "$BASE/api/cores/$CORE/mapping")
-printf '  INFO  %-16s %s (HTTP %s)\n' "mapping" "/api/cores/$CORE/mapping before the repair" "$code"
+printf '  INFO  %-20s %-4s %-8s %s (HTTP %s)\n' "mapping" "$(status "$code")" "$(secs "$code")" "/api/cores/$CORE/mapping before the repair" "$(status "$code")"
 post mapping-repair "/api/cores/$CORE/mapping" '{}'
 
 say "6  Search - BM25, kNN, hybrid, tag scoped, tag counts"
@@ -412,8 +474,8 @@ expect file-prefix "$TMP/file-import.out" '"index":"knowledge_file_verify_upload
 
 # The same file posted twice without naming an index: each upload gets its own name, so the
 # second never replaces the first, and the answer names the index it actually wrote to
-curl -sS -o "$TMP/file-auto1.out" -X POST "$BASE/api/ingest/file?array=records" -F "file=@$TMP/records.json"
-curl -sS -o "$TMP/file-auto2.out" -X POST "$BASE/api/ingest/file?array=records" -F "file=@$TMP/records.json"
+curl -sS -o "$TMP/file-auto1.out" -X POST "$BASE/api/ingest/file?array=records" -F "file=@$TMP/records.json" >/dev/null
+curl -sS -o "$TMP/file-auto2.out" -X POST "$BASE/api/ingest/file?array=records" -F "file=@$TMP/records.json" >/dev/null
 IDX1=$(grep -o '"index":"[^"]*"' "$TMP/file-auto1.out" | head -1 | cut -d'"' -f4)
 IDX2=$(grep -o '"index":"[^"]*"' "$TMP/file-auto2.out" | head -1 | cut -d'"' -f4)
 if [ -n "$IDX1" ] && [ "$IDX1" != "$IDX2" ]; then
@@ -494,14 +556,10 @@ expect file-set-count "$TMP/file-set.out" '"indexed":4' "all four records import
 # recreate=false refuses to replace an index that is already there
 code=$(curl -o "$TMP/file-keep.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_upload&recreate=false&array=records" \
   -F "file=@$TMP/records.json")
-if [ "$code" = "409" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "file-keep" "recreate=false refuses to replace the index (HTTP 409)"
+if [ "$(status "$code")" = "409" ]; then
+  report PASS "file-keep" "recreate=false refuses to replace the index" "$code" "$TMP/file-keep.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED file-keep"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "file-keep" "expected 409 for an existing index" "$code"
-  sed -n '1,6p' "$TMP/file-keep.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "file-keep" "expected 409 for an existing index" "$code" "$TMP/file-keep.out"
 fi
 
 # append=true adds a second file to the index that is already there: the first file's
@@ -524,14 +582,10 @@ expect file-dupe-reject "$TMP/file-dupe.out" '"failed":2' "both existing ids wer
 printf '{"only":"an object"}' > "$TMP/noarray.json"
 code=$(curl -o "$TMP/file-noarray.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?dryRun=true" \
   -F "file=@$TMP/noarray.json")
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "file-noarray" "JSON without an array is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "file-noarray" "JSON without an array is refused" "$code" "$TMP/file-noarray.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED file-noarray"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "file-noarray" "expected 400 for JSON without an array" "$code"
-  sed -n '1,6p' "$TMP/file-noarray.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "file-noarray" "expected 400 for JSON without an array" "$code" "$TMP/file-noarray.out"
 fi
 
 # Every import lands in the ledger, so it can be audited or replayed. The page is wider than the
@@ -618,14 +672,10 @@ expect log-request "$TMP/ingest-log.out" '"request"' "each entry keeps the reque
 
 # Only http and https are fetched, so a local path can never be read this way
 code=$(curl -o "$TMP/http-refused.out" -w '%{http_code}' -X POST "$BASE/api/ingest/http?url=file:///etc/passwd&stream=false")
-if [ "$code" = "400" ]; then
-  pass=$((pass + 1))
-  printf '  PASS  %-16s %s\n' "http-refused" "a file: url is refused (HTTP 400)"
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "http-refused" "a file: url is refused" "$code" "$TMP/http-refused.out" quiet
 else
-  fail=$((fail + 1))
-  FAILED="$FAILED http-refused"
-  printf '  FAIL  %-16s %s (HTTP %s)\n' "http-refused" "expected 400 for a file: url" "$code"
-  sed -n '1,6p' "$TMP/http-refused.out" 2>/dev/null | sed 's/^/          /'
+  report FAIL "http-refused" "expected 400 for a file: url" "$code" "$TMP/http-refused.out"
 fi
 
 say "12 Pipelines - seeded, listed, read, run, built from a component, updated, deleted"
@@ -686,9 +736,27 @@ printf '  curl -X DELETE %s/knowledge_file_verify_personas_export\n' "$BASE"
 printf '  # the split indices: knowledge_set_verify_set_<stamp>_videos and _tweets\n'
 printf '  # the two auto-named uploads: knowledge_file_records_<stamp>, one per upload\n'
 
-say "Result"
-printf '  %s passed, %s failed\n' "$pass" "$fail"
-if [ "$fail" -gt 0 ]; then
+close_section
+printf '\n== Result ==\n'
+printf '  %-46s %7s %7s %8s\n' "section" "checks" "failed" "time"
+printf '  %s\n' "------------------------------------------------------------------"
+row=0
+while [ "$row" -lt "${#SECTION_NAMES[@]}" ]; do
+  printf '  %-46s %7s %7s %7ss\n' "${SECTION_NAMES[$row]}" \
+    "$(( SECTION_PASS[$row] + SECTION_FAIL[$row] ))" "${SECTION_FAIL[$row]}" "${SECTION_SECS[$row]}"
+  row=$((row + 1))
+done
+printf '  %s\n' "------------------------------------------------------------------"
+printf '  %-46s %7s %7s %7ss\n' "total" "$((pass + fail))" "$fail" "$(( $(date +%s) - STARTED ))"
+printf '\n  %s requests, %s passed, %s failed\n' "$REQUESTS" "$pass" "$fail"
+if [ -s "$TMP/timings" ]; then
+  slowest=$(sort -rn "$TMP/timings" | head -1)
+  printf '  slowest request: %ss  %s\n' "$(printf '%.2f' "${slowest%% *}")" "${slowest#* }"
+fi
+if [ "$fail" -eq 0 ]; then
+  printf '  PASS - every check answered as expected\n'
+else
+  printf '  FAIL - %s of %s checks did not\n' "$fail" "$((pass + fail))"
   printf '  failed:%s\n' "$FAILED"
   [ "$fail" -gt 125 ] && fail=125
 fi

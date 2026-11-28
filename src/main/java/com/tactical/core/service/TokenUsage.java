@@ -29,12 +29,14 @@ public class TokenUsage {
     private final EsClient es;
     private final ObjectMapper mapper;
     private final TelemetryFeed feed;
+    private final ApiKeyService keys;
 
-    /** Wires the cluster client, the mapper the entries are read with and the global telemetry feed. */
-    public TokenUsage(EsClient es, ObjectMapper mapper, TelemetryFeed feed) {
+    /** Wires the cluster, the mapper, the telemetry feed and the key the request arrived with. */
+    public TokenUsage(EsClient es, ObjectMapper mapper, TelemetryFeed feed, ApiKeyService keys) {
         this.es = es;
         this.mapper = mapper;
         this.feed = feed;
+        this.keys = keys;
     }
 
     /**
@@ -54,7 +56,11 @@ public class TokenUsage {
         entry.put("completion_tokens", Math.max(completionTokens, 0));
         entry.put("total_tokens", Math.max(promptTokens, 0) + Math.max(completionTokens, 0));
         entry.put("ms", ms);
+        // the API key the call was made with, so the log reads per client as well as per model
+        entry.put("key", keys.currentId());
         entry.put("at", Instant.now().toString());
+        keys.charge(String.valueOf(entry.get("key")),
+                Math.max(promptTokens, 0) + Math.max(completionTokens, 0));
         // the OpenAI style timestamp of the record, and the field a subscriber sees first
         entry.put("created", Instant.now().getEpochSecond());
         try {
@@ -90,6 +96,7 @@ public class TokenUsage {
         out.put("model", entry.get("model"));
         out.put("prompt", entry.get("prompt"));
         out.put("usage", tokens);
+        out.put("key", entry.get("key"));
         out.put("ms", entry.get("ms"));
         return out;
     }
@@ -112,9 +119,13 @@ public class TokenUsage {
         byModel.put("aggs", sums);
         // a bare name is not an aggregation, so the sums sit inside a match-all filter bucket: the
         // answer is aggregations.totals.<sum>, and the bucket covers every call in the index
+        Map<String, Object> byKey = new LinkedHashMap<>();
+        byKey.put("terms", Map.of("field", "key.keyword", "size", 50));
+        byKey.put("aggs", sums);
         Map<String, Object> aggs = new LinkedHashMap<>();
         aggs.put("totals", Map.of("filter", Map.of("match_all", Map.of()), "aggs", totals));
         aggs.put("by_model", byModel);
+        aggs.put("by_key", byKey);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("size", size);
@@ -131,6 +142,7 @@ public class TokenUsage {
             out.put("completion_tokens", 0);
             out.put("total_tokens", 0);
             out.put("models", List.of());
+            out.put("keys", List.of());
             out.put("recent", List.of());
             return out;
         }
@@ -151,6 +163,17 @@ public class TokenUsage {
             models.add(row);
         }
         out.put("models", models);
+        List<Map<String, Object>> keyRows = new ArrayList<>();
+        for (JsonNode bucket : json.path("aggregations").path("by_key").path("buckets")) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("key", bucket.path("key").asText(""));
+            row.put("calls", bucket.path("doc_count").asLong(0));
+            row.put("prompt_tokens", number(bucket.path("prompt_tokens").path("value")));
+            row.put("completion_tokens", number(bucket.path("completion_tokens").path("value")));
+            row.put("total_tokens", number(bucket.path("total_tokens").path("value")));
+            keyRows.add(row);
+        }
+        out.put("keys", keyRows);
         List<Map<String, Object>> recent = new ArrayList<>();
         for (JsonNode hit : json.path("hits").path("hits")) {
             recent.add(mapper.convertValue(hit.path("_source"), Map.class));

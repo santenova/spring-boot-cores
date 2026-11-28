@@ -29,7 +29,7 @@ public class PipelineService {
 
     /** The step types the runner executes; anything else is refused before it is stored. */
     public static final Set<String> STEP_TYPES =
-            Set.of("search", "tagCounts", "rag", "llm", "enhance", "expertise", "embedding",
+            Set.of("search", "tagCounts", "rerank", "rag", "llm", "enhance", "expertise", "embedding",
                     "fileImport", "ingest");
 
     /** The three retrieval modes a search step may name. */
@@ -234,7 +234,7 @@ public class PipelineService {
     }
 
     /**
-     * Writes the eighteen sample pipelines into the index. A pipeline that is already stored is left
+     * Writes the thirty sample pipelines into the index. A pipeline that is already stored is left
      * alone unless replace is on, so seeding twice never overwrites a definition that was edited.
      */
     public Map<String, Object> seed(boolean replace) {
@@ -313,6 +313,10 @@ public class PipelineService {
             }
             if ("rag".equals(type) && !searched) {
                 throw new ApiException(400, "A rag step reads the hits of the search before it - "
+                        + "add a search step ahead of it");
+            }
+            if ("rerank".equals(type) && !searched) {
+                throw new ApiException(400, "A rerank step reorders the hits of the search before it - "
                         + "add a search step ahead of it");
             }
             if ("llm".equals(type) && text(step.get("prompt")).isBlank()) {

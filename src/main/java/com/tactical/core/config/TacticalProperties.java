@@ -10,7 +10,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties(prefix = "tactical")
 public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search search, Rag rag,
-                                 Personas personas, Ingest ingest, S3 s3) {
+                                 Personas personas, Ingest ingest, S3 s3, Security security,
+                                 Budget budget) {
 
     /** The model host: OpenAI-compatible base URL, bearer token, both model names and timeouts. */
     public record Ollama(String baseUrl, String apiKey, String chatModel, String embeddingModel,
@@ -44,6 +45,17 @@ public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search
 
     /** sampleFile is a classpath: or filesystem path; defaultPersona may be empty. */
     public record Personas(String sampleFile, boolean autoImport, String defaultPersona) {
+    }
+
+    /**
+     * API access: whether a key is required at all, how many calls one key may make a minute
+     * (zero is no limit), and the header a key travels in.
+     */
+    public record Security(boolean enabled, int rateLimitPerMinute, String header) {
+    }
+
+    /** What the active endpoint may spend a day, and what happens when the cap is reached. */
+    public record Budget(String mode, long dailyTokens) {
     }
 
     /** auto carries the scheduled re-ingestion switch, batchSize the records per bulk request. */
