@@ -137,6 +137,15 @@ fi
 printf '  PASS  %-16s %s/api/health\n' "preflight" "$BASE"
 
 say "1  Installation - the service, both dependencies, and the LLM endpoint index"
+# the root a browser opens: the API documentation page, not a JSON envelope
+get home /
+expect home-html "$TMP/home.out" '<!doctype html>' "the root answers with the API documentation page"
+expect home-endpoints "$TMP/home.out" '/api/ingest/file' "the page lists the endpoints"
+expect home-test "$TMP/home.out" 'class="try"' "every row carries a TEST link that sends the request"
+# the chat page: the endpoint selector and the conversation box, streaming from /api/chat/stream
+get chat-page /chat
+expect chat-selector "$TMP/chat-page.out" 'id="endpoint"' "the chat page carries the endpoint selector"
+expect chat-conversation "$TMP/chat-page.out" '/api/chat/conversation' "the chat page stores its turns through the conversation endpoint"
 get health /api/health
 get models /api/models
 get llm-endpoints /api/llm/endpoints
@@ -149,6 +158,10 @@ del llm-delete /api/llm/endpoints/local-test
 # every embedding model of the index timed on one probe: the fastest is reported first
 post llm-embed-benchmark /api/llm/embeddings/benchmark '{"runs":1}'
 expect llm-embed-fastest "$TMP/llm-embed-benchmark.out" '"fastest"' "the benchmark reports the fastest embedding model"
+# global telemetry: the usage records as an OpenAI list, and the socket the same records arrive on
+get telemetry /api/telemetry
+expect telemetry-object "$TMP/telemetry.out" '"object":"list"' "the telemetry records come back in the OpenAI list envelope"
+expect telemetry-socket "$TMP/telemetry.out" '/ws/telemetry' "the answer names the WebSocket subscription"
 
 say "2  Personas - import the export, then define the Marine Biologist every call below names"
 post personas-import /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'
@@ -323,13 +336,15 @@ fi
 say "4  Cores - the list the UI shows"
 get cores /api/cores
 
-say "5  Ingest - expand, wide net, tag, embed, bulk index"
+say "5  Ingest - expand, wide net, tag, index (no vectors)"
 # The shipped sample documents first, so the wide net finds something on a fresh cluster.
 # Not counted: a cluster that already holds documents needs no samples.
 curl -sS -o "$TMP/samples.out" -X POST "$BASE/api/samples/import" \
   -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1 || true
-post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
-get mapping "/api/cores/$CORE/mapping"
+post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
+# embed is off, so the core carries no vector field yet: the mapping says so, the repair adds it
+code=$(curl -sS -o "$TMP/mapping.out" -w '%{http_code}' "$BASE/api/cores/$CORE/mapping")
+printf '  INFO  %-16s %s (HTTP %s)\n' "mapping" "/api/cores/$CORE/mapping before the repair" "$code"
 post mapping-repair "/api/cores/$CORE/mapping" '{}'
 
 say "6  Search - BM25, kNN, hybrid, tag scoped, tag counts"
@@ -360,7 +375,7 @@ else
 fi
 
 say "8  Ingest job - submitted as 202, listed, read by id, then cancelled"
-post_any job-submit /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
+post_any job-submit /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
 get jobs /api/ingest/jobs
 JOB_ID=$(grep -o '"id":"[^"]*"' "$TMP/job-submit.out" | head -1 | cut -d'"' -f4)
 if [ -n "$JOB_ID" ]; then

@@ -1310,10 +1310,10 @@
               }
             ],
             "url": "{{baseUrl}}/api/ingest",
-            "description": "Expand, wide net, tag, embed, bulk index",
+            "description": "Expand, wide net, tag, bulk index; embed is off, so the run is fast",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": true\n}",
+              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": false\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1447,7 +1447,7 @@
             "description": "202 with a job id; copy it into jobId",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": true\n}",
+              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": false\n}",
               "options": {
                 "raw": {
                   "language": "json"

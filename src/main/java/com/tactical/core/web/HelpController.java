@@ -94,7 +94,7 @@ public class HelpController {
                 # 5  ingest - the shipped samples first, then one core built from the query
                 curl -s -X POST {base}/api/samples/import -H 'Content-Type: application/json' -d '{}'
                 curl -s -X POST {base}/api/samples/import-quotes -H 'Content-Type: application/json' -d '{}'
-                curl -s -X POST {base}/api/ingest -H 'Content-Type: application/json' -d '{"queries":["{query}"],"coreName":"{core}","embed":true}'
+                curl -s -X POST {base}/api/ingest -H 'Content-Type: application/json' -d '{"queries":["{query}"],"coreName":"{core}","embed":false}'
                 curl -s {base}/api/cores/{core}/mapping
                 curl -s -X POST {base}/api/cores/{core}/mapping
 
@@ -115,7 +115,7 @@ public class HelpController {
                 curl -s -X POST {base}/api/rag/synthesize -H 'Content-Type: application/json' -d @/tmp/rag.json
 
                 # 9  ingest job - submitted as 202, listed, read by id, then cancelled
-                curl -s -X POST {base}/api/ingest/jobs -H 'Content-Type: application/json' -d '{"queries":["{query}"],"coreName":"{core}","embed":true}'
+                curl -s -X POST {base}/api/ingest/jobs -H 'Content-Type: application/json' -d '{"queries":["{query}"],"coreName":"{core}","embed":false}'
                 curl -s {base}/api/ingest/jobs
                 curl -s {base}/api/ingest/jobs/{id}
                 curl -s -X DELETE {base}/api/ingest/jobs/{id}

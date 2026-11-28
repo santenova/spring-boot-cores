@@ -52,9 +52,9 @@ public final class PipelineComponents {
                 steps(step("fileImport", Map.of("directory", "sample-data/wikipedia", "index", "vec-articles",
                         "idField", "identifier", "append", true, "vector", "embed", "source", "summary")))));
         out.add(component("ingest.core", "Core from topics",
-                "A core built from topics: expand the query, wide net, tag, embed and index",
+                "A core built from topics: expand the query, wide net, tag and index, embed left off so the run is fast",
                 "POST", "/api/ingest", List.of("queries", "coreName", "embed"),
-                steps(step("ingest", Map.of("coreName", "{{query}}", "embed", true)))));
+                steps(step("ingest", Map.of("coreName", "{{query}}", "embed", false)))));
         out.add(component("rag.synthesize", "Cited answer", "An answer over the originals behind the hits before it",
                 "POST", "/api/rag/synthesize", List.of("limit", "persona", "model"),
                 steps(step("rag", Map.of("limit", 8)))));

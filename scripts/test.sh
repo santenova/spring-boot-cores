@@ -71,9 +71,11 @@ stream() { # stream <path> <json>
 }
 
 say "1  Installation - the service, both dependencies, and the embedding benchmark"
+get /
 get /api/health
 get /api/models
 get "/api/llm/usage?limit=5"
+get "/api/telemetry?limit=5"
 post /api/llm/embeddings/benchmark '{"runs":1}'
 
 say "2  Personas - import the export, then define the Marine Biologist every call below names"
@@ -117,8 +119,8 @@ post_status /api/solution '{"task":""}'
 say "4  Cores - the list the UI shows"
 get /api/cores
 
-say "5  Ingest - expand, wide net, tag, embed, bulk index"
-post /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
+say "5  Ingest - expand, wide net, tag, index (no vectors)"
+post /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
 get "/api/cores/$CORE/mapping"
 post "/api/cores/$CORE/mapping" '{}'
 
@@ -146,7 +148,7 @@ else
 fi
 
 say "8  Ingest job - submitted as 202, listed, read by id, then cancelled"
-post_status /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
+post_status /api/ingest/jobs "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
 get /api/ingest/jobs
 JOB=$(grep -o '"id":"[^"]*"' "$TMP/body.json" | head -1 | cut -d'"' -f4)
 if [ -n "$JOB" ]; then

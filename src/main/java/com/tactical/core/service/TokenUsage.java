@@ -28,11 +28,13 @@ public class TokenUsage {
 
     private final EsClient es;
     private final ObjectMapper mapper;
+    private final TelemetryFeed feed;
 
-    /** Wires the cluster client and the JSON mapper the entries are read back with. */
-    public TokenUsage(EsClient es, ObjectMapper mapper) {
+    /** Wires the cluster client, the mapper the entries are read with and the global telemetry feed. */
+    public TokenUsage(EsClient es, ObjectMapper mapper, TelemetryFeed feed) {
         this.es = es;
         this.mapper = mapper;
+        this.feed = feed;
     }
 
     /**
@@ -53,15 +55,43 @@ public class TokenUsage {
         entry.put("total_tokens", Math.max(promptTokens, 0) + Math.max(completionTokens, 0));
         entry.put("ms", ms);
         entry.put("at", Instant.now().toString());
+        // the OpenAI style timestamp of the record, and the field a subscriber sees first
+        entry.put("created", Instant.now().getEpochSecond());
         try {
             EsClient.EsResponse response = es.raw("PUT",
                     "/" + INDEX + "/_doc/" + entry.get("id"), entry);
             if (!response.ok()) {
                 log.warn("Usage log write failed (HTTP {})", response.status());
+                return;
             }
+            // only a record that was stored is broadcast, so the feed never outruns the log
+            feed.publish(event(entry));
         } catch (RuntimeException error) {
             log.warn("Usage log write failed: {}", error.getMessage());
         }
+    }
+
+    /**
+     * One record as a subscriber reads it: the id, the operation, the LLM connection it went to,
+     * the model, the prompt, the OpenAI usage object and how long it took.
+     */
+    private static Map<String, Object> event(Map<String, Object> entry) {
+        Map<String, Object> tokens = new LinkedHashMap<>();
+        tokens.put("prompt_tokens", entry.get("prompt_tokens"));
+        tokens.put("completion_tokens", entry.get("completion_tokens"));
+        tokens.put("total_tokens", entry.get("total_tokens"));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", entry.get("id"));
+        out.put("object", "llm.usage");
+        out.put("created", entry.get("created"));
+        out.put("operation", entry.get("operation"));
+        out.put("connection", entry.get("endpoint"));
+        out.put("model", entry.get("model"));
+        out.put("prompt", entry.get("prompt"));
+        out.put("usage", tokens);
+        out.put("ms", entry.get("ms"));
+        return out;
     }
 
     /**

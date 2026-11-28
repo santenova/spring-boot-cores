@@ -228,11 +228,11 @@ takes the service down. Each entry carries its own optional basic auth credentia
                     TextTransformService, PromptEnhanceService, PersonaRouter,
                     ExpertiseRanker, SolutionService, PipelineService, PipelineRunner,
                     PipelineComponents, PipelineSamples, ConversationService, LlmEndpoints,
-                    EmbeddingBenchmark
-        web/        Chat, Conversation, Persona, PersonaRoute, Solution, Search, Core, Rag, RagChat, LlmEndpoint,
-                    Embedding,
-                    Ingest, IngestJobs, Export, Report, System, Insight, Sample, File, Text, Prompt,
-                    Pipeline, Help controllers
+                    EmbeddingBenchmark, TokenUsage, TelemetryFeed
+                    web/        Chat, Conversation, Persona, PersonaRoute, Solution, Search, Core, Rag, RagChat, LlmEndpoint,
+                            Embedding, Usage, Telemetry,
+                            Ingest, IngestJobs, Export, Report, System, Insight, Sample, File, Text, Prompt,
+                            Pipeline, Help controllers, TelemetrySocket
 
 ## Verify the installation
 
@@ -348,9 +348,9 @@ In the order they should pass:
     curl -s -X POST http://localhost:8080/api/samples/import-quotes -H "Content-Type: application/json" \
       -d '{}'
 
-    # 7  ingest a core: expand, wide net, tag, embed, bulk index
+    # 7  ingest a core: expand, wide net, tag, bulk index (embed off, so the run is fast)
     curl -s -X POST http://localhost:8080/api/ingest -H "Content-Type: application/json" \
-      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":true}'
+      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":false}'
 
     # 8  the core exists, and its vector field is readable
     curl -s http://localhost:8080/api/cores/verify/mapping
@@ -383,7 +383,7 @@ In the order they should pass:
 
     # 13 the same ingest as a background job: submit, list, read by id, cancel
     curl -s -X POST http://localhost:8080/api/ingest/jobs -H "Content-Type: application/json" \
-      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":true}'
+      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":false}'
     curl -s http://localhost:8080/api/ingest/jobs
     curl -s http://localhost:8080/api/ingest/jobs/{id}
     curl -s -X DELETE http://localhost:8080/api/ingest/jobs/{id}
@@ -472,8 +472,33 @@ compared with its curl line from /api/help.
 
 ## Endpoints
 
+Open http://localhost:8080 in a browser and the root answers with the whole catalog as one HTML
+page: every endpoint grouped in a table, with the copy-paste sheet one link away. Every GET path is
+a link that opens its answer in a new tab, and every row carries a TEST link that loads the request
+into the tester at the top of the page - edit the body there, press SEND, and the status and the
+answer are printed underneath, with the method, the full address it went to and the answer itself.
+The arguments box takes a JSON object such as {"limit": 5} or a plain query string such as
+limit=5: a GET, DELETE or WS call appends them to the address as query parameters, and a POST or
+PUT sends the object as the JSON body, so the same box works for both kinds of call.
+Under the tester sits the Live telemetry panel: it reads the newest
+records from /api/telemetry on load, subscribes to ws://localhost:8080/ws/telemetry, and puts every
+completed model call on top of its list as it happens, with the running call and token totals beside
+it, so a call made in another shell shows up without a reload. It is the service's own ApiDocs
+controller, so the page is built from the same list this table follows and needs no build step.
+
+### The chat page
+
+http://localhost:8080/chat is the same service with a face: one selector for the LLM endpoint index,
+where changing the selection activates that host, and one conversation. Every turn is posted to
+POST /api/chat/conversation, so the thread is stored in knowledge_conversations, the reply comes
+back as its last turn, and a follow-up continues the same conversation by its id. CLEAR forgets the
+thread and starts a fresh conversation. There is nothing else on the page - no persona picker, no settings - and it is a
+single HTML document with no build step, so it ships inside the jar as it is.
+
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
+| GET | / | - | the API documentation page: every endpoint as one HTML table, each row with a TEST link that sends the request from the page and prints the answer beside it, and the Live telemetry panel that subscribes to /ws/telemetry and shows each completed model call as it arrives |
+| GET | /chat | - | the chat page: one endpoint selector and one conversation, every turn stored by POST /api/chat/conversation |
 | GET | /api/help | optional core and query | every scripted call as one copy-paste curl command |
 | GET | /api/health | - | ollama and elasticsearch reachability, core count, persona count |
 | GET | /api/models | - | the model ids the host serves |
@@ -483,6 +508,8 @@ compared with its curl line from /api/help.
 | DELETE | /api/llm/endpoints/{id} | - | the id that was removed and the new active one; the last entry cannot go |
 | POST | /api/llm/embeddings/benchmark | optional text, runs, models, activate | every model of the index whose id carries "embed" plus each endpoint's configured model timed on one probe, fastest first, with the winner, the same rows as a plain-text table, and the endpoint activated when activate is true |
 | GET | /api/llm/usage | query: limit | the model calls the API made with their user prompts, the input and output tokens over all of them, the per-model breakdown and the newest calls |
+| GET | /api/telemetry | query: limit | the newest usage records as an OpenAI-style list (object, data, totals, models, has_more), the live subscriber count and the subscription path |
+| WS | /ws/telemetry | - | a subscription: one telemetry.event frame per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object |
 | GET | /api/personas | - | id, name, directive and source of every imported persona |
 | GET | /api/personas/{id} | - | one persona by id or name, 404 when unknown |
 | POST | /api/personas | name, instructions, optional description, tone, category, icon, expertise_areas, tags | the stored persona, with the directive built from it |
@@ -626,6 +653,44 @@ A host that reports no usage leaves the two counts at zero rather than failing t
 provider that omits them shows its calls but not its tokens. The index is refreshed before it is
 read, so a call made a second ago is already counted; the log is a plain index, so it can be
 deleted like any other when its history is no longer wanted.
+
+### Global telemetry feed
+
+That same usage write is the global telemetry of the whole service. Once a record is stored it is
+broadcast to every subscriber of the WebSocket at /ws/telemetry, and GET /api/telemetry reads the
+same records back in the OpenAI list envelope: object, data, totals, models, has_more. Nothing has
+to be enabled, and a write that fails is never broadcast, so the feed never reports a call the log
+lost. Each record carries the id, the operation (chat, chat.stream, embed), the LLM connection it
+went to, the model, the user prompt, the OpenAI usage object (prompt_tokens, completion_tokens,
+total_tokens), the milliseconds it took and created as epoch seconds.
+
+    # the newest records of every connection, with the totals of the whole log
+    curl -s "http://localhost:8080/api/telemetry"
+    curl -s "http://localhost:8080/api/telemetry?limit=100"
+
+    # subscribe: one greeting frame, then one telemetry.event per completed model call
+    websocat ws://localhost:8080/ws/telemetry
+    wscat -c ws://localhost:8080/ws/telemetry
+
+    # a call made in another shell arrives on the subscription as it completes
+    curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" \
+      -d '{"prompt":"One word: ocean."}'
+
+The first frame a subscriber receives is a greeting naming the socket and how many subscribers are
+listening; every frame after it is one telemetry.event:
+
+    {"object":"telemetry.subscribed","subscribers":1,"message":"every completed model call arrives as a telemetry.event frame","history":"/api/telemetry"}
+    {"object":"telemetry.event","created":1795968000,"data":{"id":"use_4f2a9c1b","object":"llm.usage","operation":"chat","connection":"ollama","model":"llama3:latest","prompt":"One word: ocean.","usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15},"ms":840}}
+
+The socket is read-only: a message sent to it is ignored, and closing it unsubscribes. Several
+subscribers listen at once and each one receives every event, so a dashboard, a terminal and a
+test can all watch the same feed while the API is used.
+
+The root page is one of those subscribers. Its Live telemetry panel reads the newest records from
+/api/telemetry and then connects to the socket itself, so opening http://localhost:8080 in a
+browser is enough to watch the feed: each completed call is put on top of the list with its
+connection, model, prompt and tokens, the totals beside the list move as they are spent, and the
+CONNECT / DISCONNECT button opens or closes the subscription.
 
 ### Conversations
 
@@ -1337,7 +1402,7 @@ whatever its type needs without a mapping rejecting it.
 | expertise | top, model | the expertise areas the query needs, best first, with the personas behind them |
 | embedding | runs, models, activate, text | every embedding model of the endpoint index timed on one probe; activate makes the fastest model's endpoint the active one, so the steps after it run on that model |
 | fileImport | directory, plus every file ingest option (index, idField, append, embed, source, densevector, …) | every .json file of a directory imported into one index, one file after another, each through the path a posted file takes |
-| ingest | queries, coreName, embed, expandQueries, resultLimit, skipSingleTag | a core built from topics: expand the queries, wide net, tag, embed and index |
+| ingest | queries, coreName, embed, expandQueries, resultLimit, skipSingleTag | a core built from topics: expand the queries, wide net, tag and index; the seeded sample leaves embed off, so a run is fast |
 
 A step may also carry model and persona, which override the ones the run was called with, and an
 id, which is how the result JSON reports it. Every definition is validated before it is stored: a
@@ -1568,7 +1633,7 @@ answers 202 with a job id, and the job reports queued, running, then done or fai
 counts and the log lines it produced.
 
     curl -s -X POST http://localhost:8080/api/ingest/jobs -H "Content-Type: application/json" \
-      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":true}'
+      -d '{"queries":["microplastics in marine food webs and marine conservation"],"coreName":"verify","embed":false}'
     curl -s http://localhost:8080/api/ingest/jobs
     curl -s http://localhost:8080/api/ingest/jobs/{id}
     curl -s -X DELETE http://localhost:8080/api/ingest/jobs/{id}
