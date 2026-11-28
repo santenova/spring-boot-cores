@@ -232,7 +232,7 @@ takes the service down. Each entry carries its own optional basic auth credentia
                     web/        Chat, Conversation, Persona, PersonaRoute, Solution, Search, Core, Rag, RagChat, LlmEndpoint,
                             Embedding, Usage, Telemetry,
                             Ingest, IngestJobs, Export, Report, System, Insight, Sample, File, Text, Prompt,
-                            Pipeline, Help controllers, TelemetrySocket
+                            Pipeline, Help, Favicon controllers, TelemetrySocket
 
 ## Verify the installation
 
@@ -1688,9 +1688,9 @@ project root; only the last two take a while.
     # 2  wait for the port instead of guessing a sleep: health answers when it is ready
     until curl -sf http://localhost:8080/api/health > /dev/null; do sleep 1; done
 
-    # 3  the wikipedia chunks, when there are any: put the enwiki_namespace_0_0000* files into
-    #    sample-data/wikipedia first, then post every one of them into a single index. Skip this
-    #    block while the folder holds only its README - it then says so and exits 1
+    # 3  the wikipedia exports, when there are any: put the source files into sample-data/wikipedia
+    #    first - any names, json or ndjson or csv - then post every one of them into a single index.
+    #    Skip this block while the folder holds only its README - it then says so and exits 1
     bash scripts/import-wikipedia.sh
 
     # 4  every script, in the order they depend on each other: the personas, then the sample
@@ -1707,7 +1707,7 @@ The six scripts, what each one does and what it takes:
 | --- | --- | --- |
 | scripts/import-personas.sh | imports a persona export and prints the registry | the file (the shipped sample by default), then the base URL |
 | scripts/import-samples.sh | loads the 27 documents, the 36,937 quotes and the persona export | the base URL, then a source index name for the documents |
-| scripts/import-wikipedia.sh | posts every enwiki_namespace_0_0000* chunk of sample-data/wikipedia into one index, each file appended after the last | the base URL, then the index name (articles by default); WIKI_DIR for another folder of chunks |
+| scripts/import-wikipedia.sh | posts every source file of sample-data/wikipedia into one index, in name order, each file appended after the last; the folder note and archives are skipped | the base URL, then the index name (articles by default); WIKI_DIR for another folder of source files |
 | scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
 | scripts/test-pipelines.sh | the eighteen sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |

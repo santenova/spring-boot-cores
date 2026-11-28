@@ -335,6 +335,7 @@ toggleLive();
         StringBuilder html = new StringBuilder(16384);
         html.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+                .append("<link rel=\"icon\" href=\"/favicon.ico\">")
                 .append("<title>tactical-core API</title>")
                 .append(STYLE)
                 .append("</head><body><main><h1>tactical-core API</h1>")

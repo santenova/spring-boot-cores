@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class ErrorHandler {
@@ -31,6 +32,15 @@ public class ErrorHandler {
         body.put("error", error.getMessage());
         body.put("status", 405);
         return ResponseEntity.status(405).body(body);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    /** A path nothing serves - a stray /favicon.ico, a mistyped static file - is a quiet 404. */
+    public ResponseEntity<Map<String, Object>> handleMissing(NoResourceFoundException error) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", "No resource at " + error.getResourcePath());
+        body.put("status", 404);
+        return ResponseEntity.status(404).body(body);
     }
 
     @ExceptionHandler(Exception.class)
