@@ -29,7 +29,8 @@ public class PipelineService {
 
     /** The step types the runner executes; anything else is refused before it is stored. */
     public static final Set<String> STEP_TYPES =
-            Set.of("search", "tagCounts", "rag", "llm", "enhance", "expertise", "embedding");
+            Set.of("search", "tagCounts", "rag", "llm", "enhance", "expertise", "embedding",
+                    "fileImport", "ingest");
 
     /** The three retrieval modes a search step may name. */
     private static final Set<String> MODES = Set.of("text", "knn", "hybrid");
@@ -233,7 +234,7 @@ public class PipelineService {
     }
 
     /**
-     * Writes the sixteen sample pipelines into the index. A pipeline that is already stored is left
+     * Writes the eighteen sample pipelines into the index. A pipeline that is already stored is left
      * alone unless replace is on, so seeding twice never overwrites a definition that was edited.
      */
     public Map<String, Object> seed(boolean replace) {
@@ -316,6 +317,12 @@ public class PipelineService {
             }
             if ("llm".equals(type) && text(step.get("prompt")).isBlank()) {
                 throw new ApiException(400, "An llm step needs a prompt");
+            }
+            if ("ingest".equals(type) && text(step.get("coreName")).isBlank()) {
+                throw new ApiException(400, "An ingest step needs the core it builds: coreName");
+            }
+            if ("fileImport".equals(type) && text(step.get("directory")).isBlank()) {
+                throw new ApiException(400, "A fileImport step needs the directory it imports: directory");
             }
         }
     }

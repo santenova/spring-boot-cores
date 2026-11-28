@@ -519,9 +519,10 @@ else
   sed -n '1,6p' "$TMP/file-noarray.out" 2>/dev/null | sed 's/^/          /'
 fi
 
-# Every import lands in the ledger, so it can be audited or replayed
+# Every import lands in the ledger, so it can be audited or replayed. The page is wider than the
+# number of imports this run makes, so the first one is still on it at the end
 IMPORT_ID=$(grep -o '"importId":"[^"]*"' "$TMP/file-import.out" | head -1 | cut -d'"' -f4)
-get imports "/api/ingest/imports?limit=10"
+get imports "/api/ingest/imports?limit=50"
 if [ -n "$IMPORT_ID" ] && grep -q "$IMPORT_ID" "$TMP/imports.out" 2>/dev/null; then
   pass=$((pass + 1))
   printf '  PASS  %-16s %s\n' "file-ledger" "the ledger lists $IMPORT_ID"

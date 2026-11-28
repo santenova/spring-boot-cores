@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The seventeen seeded sample pipelines, and nothing else: no ingest, no personas, no fixtures. This
+# The eighteen seeded sample pipelines, and nothing else: no ingest, no personas, no fixtures. This
 # script answers one question - does the pipeline layer run every shape it publishes - so it can
 # be pointed at a service whose documents and core are already in place.
 #
@@ -10,7 +10,7 @@
 #
 # A pipeline passes when its run answers 200 with "ok":true and a steps array. tags-only and
 # retrieval-only make no completion call and embedding-benchmark calls only the embedding host, so
-# those three pass on a service without a chat model; the other fourteen need one. The exit code is
+# those three pass on a service without a chat model; the other fifteen need one. The exit code is
 # the number of failed pipelines, so it is 0 only when all of them pass.
 set -uo pipefail
 
@@ -23,7 +23,7 @@ trap 'rm -rf "$TMP"' EXIT
 # Every run is bounded, so a pipeline that hangs fails on its own instead of holding the sheet open
 curl() { command curl -sS --max-time "$TIMEOUT" "$@"; }
 
-# The seventeen samples, in the order /api/help prints them
+# The eighteen samples, in the order /api/help prints them
 PIPELINES=(
   hybrid-cited-answer   # hybrid search, then a cited answer: the shortest useful run
   bm25-brief            # keyword search, then a written brief over the six hits
@@ -42,6 +42,7 @@ PIPELINES=(
   question-set          # five questions these sources can already answer, as JSON
   full-audit            # BM25, kNN, hybrid and a cited answer in one four step run
   embedding-benchmark   # every embedding model of the LLM endpoint index timed: the fastest first
+  embed-then-ingest     # the fastest embedding model activated, then two cores built from topics
 )
 
 pass=0
@@ -87,7 +88,7 @@ fi
 seed=$(curl -o "$TMP/seed.out" -w '%{http_code}' -X POST "$BASE/api/pipeline/seed" \
   -H 'Content-Type: application/json' -d '{}')
 if [ "$seed" = "200" ]; then
-  printf 'Seed: the seventeen samples are in place\n'
+  printf 'Seed: the eighteen samples are in place\n'
 else
   printf 'Seed: HTTP %s - the stored pipelines are used as they are\n' "$seed"
 fi

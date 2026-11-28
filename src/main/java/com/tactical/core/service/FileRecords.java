@@ -14,8 +14,10 @@ import java.util.Map;
 
 /**
  * Turns a posted file into records. Only array elements become documents: a JSON body that is
- * the array, or an object carrying one, contributes its elements and never the wrapper.
- * JSONL and CSV are read as record streams; anything else is split into text documents.
+ * the array, or an object carrying one, contributes its elements and never the wrapper. A record
+ * that wraps its article in a content object is a wrapper too, and the fields of that element
+ * become the document. JSONL and CSV are read as record streams; anything else is split into
+ * text documents.
  */
 public final class FileRecords {
 
@@ -41,6 +43,13 @@ public final class FileRecords {
         if (!docs.isEmpty()) {
             return docs;
         }
+        // A body that parses as one JSON value is never NDJSON and never CSV, and its wrapper is
+        // not a record either: a JSON file with no array to index is refused here, with the way
+        // out, instead of being read as a one record stream or split into a nonsense line
+        if (json != null) {
+            throw new ApiException(400, "The posted JSON carries no array - only array elements are "
+                    + "indexed. Name the array with ?array=..., or post the file as CSV");
+        }
         List<Map<String, Object>> jsonl = jsonlDocs(body);
         if (!jsonl.isEmpty()) {
             return jsonl;
@@ -48,12 +57,6 @@ public final class FileRecords {
         List<Map<String, Object>> csv = csvDocs(body, warnings);
         if (!csv.isEmpty()) {
             return csv;
-        }
-        // One JSON value with no array of records has nothing to index, and filing the wrapper
-        // as a text paragraph would hide the mistake - so it is refused, with the way out
-        if (json != null) {
-            throw new ApiException(400, "The posted JSON carries no array - only array elements are "
-                    + "indexed. Name the array with ?array=..., or post the file as CSV");
         }
         return textDocs(filename, body, "blocks");
     }
@@ -101,8 +104,13 @@ public final class FileRecords {
         List<String> exclude = patterns(options.exclude());
         String idField = options.idField() == null || options.idField().isBlank() ? null : options.idField().trim();
         List<Map<String, Object>> out = new ArrayList<>();
+        int lifted = 0;
         for (Map<String, Object> doc : docs) {
-            Map<String, Object> next = options.flatten() ? flat(doc, "") : new LinkedHashMap<>(doc);
+            Map<String, Object> base = unwrapped(doc);
+            if (base != doc) {
+                lifted++;
+            }
+            Map<String, Object> next = options.flatten() ? flat(base, "") : new LinkedHashMap<>(base);
             if (!include.isEmpty() || !exclude.isEmpty()) {
                 next = select(next, include, exclude);
             }
@@ -114,8 +122,29 @@ public final class FileRecords {
             }
             out.add(next);
         }
+        if (lifted > 0) {
+            warnings.add(lifted + " records carried their article in a content object: its fields "
+                    + "were stored as the document");
+        }
         if (options.flatten()) {
             warnings.add("Nested objects were flattened into dotted field names");
+        }
+        return out;
+    }
+
+    /**
+     * The record itself, or - when it wraps its article in a content object - that object's fields
+     * lifted over the record's own, so a chunk wrapped one level too often is stored as the article
+     * instead of as the wrapper around it. The id is still read from the record as it arrived.
+     */
+    private Map<String, Object> unwrapped(Map<String, Object> doc) {
+        if (!(doc.get("content") instanceof Map<?, ?> inner)) {
+            return doc;
+        }
+        Map<String, Object> out = new LinkedHashMap<>(doc);
+        out.remove("content");
+        for (Map.Entry<?, ?> entry : inner.entrySet()) {
+            out.put(String.valueOf(entry.getKey()), entry.getValue());
         }
         return out;
     }
@@ -250,7 +279,11 @@ public final class FileRecords {
         return current;
     }
 
-    /** Every line has to be a JSON object, otherwise this is not a JSONL file. */
+    /**
+     * Every line has to be JSON, otherwise this is not a JSONL file. A line that is an array (a
+     * chunk of a dump, one batch per line) contributes its own elements, exactly as the same value
+     * would inside one array body.
+     */
     private List<Map<String, Object>> jsonlDocs(String text) {
         List<Map<String, Object>> docs = new ArrayList<>();
         for (String line : text.split("\\n")) {
@@ -264,7 +297,14 @@ public final class FileRecords {
             } catch (IOException error) {
                 return List.of();
             }
-            if (node == null || !node.isObject()) {
+            if (node == null || node.isNull()) {
+                return List.of();
+            }
+            if (node.isArray()) {
+                collectElements(node, docs);
+                continue;
+            }
+            if (!node.isObject()) {
                 return List.of();
             }
             docs.add(asMap(node));

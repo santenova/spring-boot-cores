@@ -45,6 +45,16 @@ public final class PipelineComponents {
                 "Every embedding model of the LLM endpoint index timed on one probe, fastest first",
                 "POST", "/api/llm/embeddings/benchmark", List.of("text", "runs", "models", "activate"),
                 steps(step("embedding", Map.of("runs", 2)))));
+        out.add(component("ingest.directory", "Directory of files",
+                "Every .json file of a directory imported into one index, one file after another",
+                "POST", "/api/ingest/file",
+                List.of("directory", "index", "idField", "append", "embed", "source", "densevector"),
+                steps(step("fileImport", Map.of("directory", "sample-data/wikipedia", "index", "vec-articles",
+                        "idField", "identifier", "append", true, "vector", "embed", "source", "summary")))));
+        out.add(component("ingest.core", "Core from topics",
+                "A core built from topics: expand the query, wide net, tag, embed and index",
+                "POST", "/api/ingest", List.of("queries", "coreName", "embed"),
+                steps(step("ingest", Map.of("coreName", "{{query}}", "embed", true)))));
         out.add(component("rag.synthesize", "Cited answer", "An answer over the originals behind the hits before it",
                 "POST", "/api/rag/synthesize", List.of("limit", "persona", "model"),
                 steps(step("rag", Map.of("limit", 8)))));

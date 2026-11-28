@@ -1,6 +1,8 @@
 package com.tactical.core.service;
 
 import com.tactical.core.api.ApiException;
+import com.tactical.core.api.Dtos.IngestRequest;
+import com.tactical.core.api.Dtos.IngestResult;
 import com.tactical.core.api.Dtos.PromptRequest;
 import com.tactical.core.api.Dtos.PromptResult;
 import com.tactical.core.api.Dtos.RagRequest;
@@ -24,7 +26,8 @@ import org.springframework.stereotype.Service;
  * one result JSON at the end carrying every step's output, its time and the result of the last
  * one. A step that fails stops the run with the reason it failed, which is more useful than a
  * result assembled from half a pipeline. A step is a search, a tag count, a cited answer, a
- * prompt enhancement, an expertise rank or one model pass.
+ * prompt enhancement, an expertise rank, one model pass, an embedding benchmark, a directory of
+ * files imported into one index, or a core built from topics.
  */
 @Service
 public class PipelineRunner {
@@ -47,12 +50,14 @@ public class PipelineRunner {
     private final PromptEnhanceService prompts;
     private final ExpertiseRanker ranker;
     private final EmbeddingBenchmark embeddings;
+    private final IngestService ingest;
+    private final FileIngestService files;
     private final TacticalProperties props;
 
     /** Wires retrieval, synthesis, the model client, the persona registry and the tuning values. */
     public PipelineRunner(SearchService search, RagService rag, OllamaClient ollama, PersonaService personas,
                           PromptEnhanceService prompts, ExpertiseRanker ranker, EmbeddingBenchmark embeddings,
-                          TacticalProperties props) {
+                          IngestService ingest, FileIngestService files, TacticalProperties props) {
         this.search = search;
         this.rag = rag;
         this.ollama = ollama;
@@ -60,6 +65,8 @@ public class PipelineRunner {
         this.prompts = prompts;
         this.ranker = ranker;
         this.embeddings = embeddings;
+        this.ingest = ingest;
+        this.files = files;
         this.props = props;
     }
 
@@ -133,7 +140,8 @@ public class PipelineRunner {
      * One step. A search runs BM25, kNN or hybrid, and a search carrying tags becomes the
      * tag-scoped kNN; a tag count is the cluster's own aggregation; a rag step answers from the
      * hits of the search before it; an llm step is one completion over the prompt, with the
-     * placeholders filled from what the earlier steps produced.
+     * placeholders filled from what the earlier steps produced; a fileImport step imports a
+     * directory of files and an ingest step builds a core from topics.
      */
     private Object execute(Map<String, Object> step, String query, String model, String persona, State state) {
         String type = text(step.get("type")).toLowerCase(Locale.ROOT);
@@ -200,6 +208,38 @@ public class PipelineRunner {
                         number(step.get("runs")), strings(step.get("models")),
                         Boolean.TRUE.equals(step.get("activate")));
                 state.text = fastestLine(result);
+                return result;
+            }
+            case "ingest": {
+                // The topics default to the query the run was called with, so a step only names
+                // them when it builds a core from something else
+                List<String> queries = strings(step.get("queries"));
+                if (queries.isEmpty()) {
+                    queries = new ArrayList<>(List.of(query));
+                }
+                for (int i = 0; i < queries.size(); i++) {
+                    queries.set(i, render(queries.get(i), query, state));
+                }
+                IngestResult result = ingest.run(new IngestRequest(queries, text(step.get("coreName")),
+                        flag(step.get("expandQueries")), flag(step.get("embed")),
+                        number(step.get("resultLimit")), flag(step.get("skipSingleTag"))));
+                state.text = result.index() + ": " + result.indexed() + " documents indexed, "
+                        + result.vectors() + " vectors";
+                return result;
+            }
+            case "fileimport": {
+                // The directory is read here and every file goes through the posted-file path, so
+                // the records, the mapping and the ledger are the ones an upload produces
+                FileIngestOptions options = new FileIngestOptions(text(step.get("index")), text(step.get("mode")),
+                        text(step.get("array")), text(step.get("include")), text(step.get("exclude")),
+                        Boolean.TRUE.equals(step.get("flatten")), text(step.get("idField")),
+                        text(step.get("idMode")), text(step.get("mapping")),
+                        !Boolean.FALSE.equals(step.get("recreate")), Boolean.TRUE.equals(step.get("append")),
+                        Boolean.TRUE.equals(step.get("dryRun")), text(step.get("vector")),
+                        text(step.get("source")), text(step.get("embed")), text(step.get("densevector")));
+                Map<String, Object> result = files.ingestDirectory(text(step.get("directory")), options);
+                state.text = result.get("files") + " files into " + result.get("index") + ": "
+                        + result.get("indexed") + " documents indexed";
                 return result;
             }
             case "llm": {
@@ -292,6 +332,12 @@ public class PipelineRunner {
             Object rows = map.get("models");
             return rows instanceof List<?> list ? list.size() + " models timed" : "embedding benchmark";
         }
+        if (output instanceof IngestResult result) {
+            return result.indexed() + " documents into " + result.index();
+        }
+        if (output instanceof Map<?, ?> map && map.containsKey("files")) {
+            return map.get("files") + " files, " + map.get("indexed") + " documents into " + map.get("index");
+        }
         if (output instanceof List<?> items) {
             return items.size() + " rows";
         }
@@ -334,6 +380,11 @@ public class PipelineRunner {
             }
         }
         return out;
+    }
+
+    /** A switch, or null when the step did not send it: the service applies its own default then. */
+    private static Boolean flag(Object value) {
+        return value == null ? null : Boolean.valueOf(String.valueOf(value).trim());
     }
 
     /** A numeric field, or null when it was not sent: the services apply their own defaults then. */

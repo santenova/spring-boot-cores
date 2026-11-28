@@ -6,6 +6,8 @@ import com.tactical.core.api.ApiException;
 import com.tactical.core.config.TacticalProperties;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
 /**
@@ -179,6 +182,68 @@ public class FileIngestService {
                 properties, settings, samples, warnings, failures, started, log);
         recordImport(done.provenance(), log);
         return done;
+    }
+
+    /**
+     * Imports every .json file of a directory in one run: each file goes through exactly the path a
+     * posted file takes, the options decide where the records land, and append keeps the documents
+     * the files before it wrote. The files are read in name order, so a run is repeatable, and one
+     * file that cannot be read stops the run instead of leaving half a corpus behind silently.
+     */
+    public Map<String, Object> ingestDirectory(String directory, FileIngestOptions options) {
+        if (directory == null || directory.isBlank()) {
+            throw new ApiException(400, "A directory is required: the step imports the .json files it holds");
+        }
+        Path dir = Path.of(directory.trim());
+        if (!Files.isDirectory(dir)) {
+            throw new ApiException(400, "No directory at " + directory);
+        }
+        List<Path> files = new ArrayList<>();
+        try (Stream<Path> listing = Files.list(dir)) {
+            listing.filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
+                    .sorted()
+                    .forEach(files::add);
+        } catch (IOException error) {
+            throw new ApiException(400, "Could not read " + directory + ": " + error.getMessage());
+        }
+        if (files.isEmpty()) {
+            throw new ApiException(409, "No .json files in " + directory);
+        }
+        List<Map<String, Object>> results = new ArrayList<>();
+        String index = "";
+        int documents = 0;
+        int indexed = 0;
+        int failed = 0;
+        for (Path file : files) {
+            String text;
+            try {
+                text = Files.readString(file, StandardCharsets.UTF_8);
+            } catch (IOException error) {
+                throw new ApiException(400, "Could not read " + file + ": " + error.getMessage());
+            }
+            FileIngestResult result = ingest(file.getFileName().toString(), text, options);
+            index = result.index();
+            documents += result.documents();
+            indexed += result.indexed();
+            failed += result.failed();
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("file", file.getFileName().toString());
+            row.put("importId", result.importId());
+            row.put("index", result.index());
+            row.put("documents", result.documents());
+            row.put("indexed", result.indexed());
+            row.put("failed", result.failed());
+            results.add(row);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("directory", directory);
+        body.put("index", index);
+        body.put("files", results.size());
+        body.put("documents", documents);
+        body.put("indexed", indexed);
+        body.put("failed", failed);
+        body.put("results", results);
+        return body;
     }
 
     /** The most recent imports, newest first: what went in, with which options. */

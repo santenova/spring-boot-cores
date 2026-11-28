@@ -80,8 +80,10 @@ public class TokenUsage {
         Map<String, Object> byModel = new LinkedHashMap<>();
         byModel.put("terms", Map.of("field", "model.keyword", "size", 50));
         byModel.put("aggs", sums);
+        // a bare name is not an aggregation, so the sums sit inside a match-all filter bucket: the
+        // answer is aggregations.totals.<sum>, and the bucket covers every call in the index
         Map<String, Object> aggs = new LinkedHashMap<>();
-        aggs.put("totals", Map.of("aggs", totals));
+        aggs.put("totals", Map.of("filter", Map.of("match_all", Map.of()), "aggs", totals));
         aggs.put("by_model", byModel);
 
         Map<String, Object> body = new LinkedHashMap<>();

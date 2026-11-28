@@ -58,7 +58,7 @@ public class PipelineController {
     }
 
     @PostMapping("/seed")
-    /** Writes the sixteen sample pipelines; replace=true rewrites the ones already stored. */
+    /** Writes the eighteen sample pipelines; replace=true rewrites the ones already stored. */
     public Map<String, Object> seed(@RequestBody(required = false) Map<String, Object> body) {
         boolean replace = body != null && Boolean.TRUE.equals(body.get("replace"));
         return pipelines.seed(replace);

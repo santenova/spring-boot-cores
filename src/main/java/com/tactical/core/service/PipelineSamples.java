@@ -6,10 +6,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The sixteen pipelines a fresh install starts with, each one a different route through search and
+ * The eighteen pipelines a fresh install starts with, each one a different route through search and
  * the model: cited answers, written briefs, next keywords, tag drill-downs, a landscape report, a
- * full-spectrum run, and ten more for testing that cover every shape the runner executes, from a
- * single tag count to a four step chain. Every start adds the ones that are missing.
+ * full-spectrum run, and more for testing that cover every shape the runner executes, from a
+ * single tag count to a four step chain that benchmarks the embedding models before it ingests.
+ * Every start adds the ones that are missing.
  */
 public final class PipelineSamples {
 
@@ -37,7 +38,34 @@ public final class PipelineSamples {
         out.add(questionSet());
         out.add(fullAudit());
         out.add(embeddingBenchmark());
+        out.add(embedThenIngest());
         return out;
+    }
+
+    /**
+     * The benchmark decides which embedding model answers fastest and makes its endpoint the active
+     * one, then two cores built from topics on that model.
+     */
+    private static Map<String, Object> embedThenIngest() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> probe = step("s1", "embedding");
+        probe.put("runs", 2);
+        probe.put("activate", true);
+        steps.add(probe);
+        Map<String, Object> marineCore = step("s2", "ingest");
+        marineCore.put("queries", List.of("microplastics in marine food webs and marine conservation"));
+        marineCore.put("coreName", "microplastics");
+        marineCore.put("embed", false);
+        steps.add(marineCore);
+        Map<String, Object> spaceCore = step("s3", "ingest");
+        spaceCore.put("queries", List.of("space craft design"));
+        spaceCore.put("coreName", "space craft design");
+        spaceCore.put("embed", false);
+        steps.add(spaceCore);
+        return pipeline("embed-then-ingest", "Fastest embedding, then two cores",
+                "The embedding models timed and the fastest endpoint activated, then two cores built "
+                        + "from topics.",
+                List.of("embeddings", "ingest"), steps);
     }
 
     /** The embedding models of every LLM endpoint timed on one probe: which one answers fastest. */

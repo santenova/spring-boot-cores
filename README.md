@@ -208,9 +208,10 @@ takes the service down. Each entry carries its own optional basic auth credentia
       README.md
       scripts/verify.sh               every pipeline, PASS or FAIL, exit code = failures
       scripts/test.sh                 the same calls as plain curl pipelines
-      scripts/test-pipelines.sh       the seventeen sample pipelines only, PASS or FAIL
+      scripts/test-pipelines.sh       the eighteen sample pipelines only, PASS or FAIL
       scripts/import-personas.sh      imports a persona file into a running service
       scripts/import-samples.sh       loads every file in sample-data into the cluster
+      scripts/import-wikipedia.sh     every wikipedia chunk of sample-data/wikipedia into one index
       sample-data/documents.ndjson    27 source documents, one per line
       sample-data/quotes.csv          36,937 quotes with author and tags
       sample-data/personas-export.json 415 personas, imported at startup
@@ -406,7 +407,7 @@ either a delta or a final done event carrying the token count and the persona.
 ### Every endpoint as a copy-paste sheet
 
 The service prints the whole scripted sequence itself: eighteen numbered blocks, one complete
-curl command per line, already addressed to the host you ask it from. Block 15 runs all seventeen
+curl command per line, already addressed to the host you ask it from. Block 15 runs all eighteen
 seeded pipelines, one command each.
 
     curl -s http://localhost:8080/api/help
@@ -437,7 +438,7 @@ into each request.
    RAG and solution requests send as persona={{persona}}.
 5. **Build the core the reads depend on.** 11 Ingestion > Core from topics indexes {{core}}, which
    the search, RAG, core and export requests all read. The pipeline requests need that core and the
-   seventeen samples the service writes at startup.
+   eighteen samples the service writes at startup.
 6. **Copy ids forward.** Create a conversation and its conv_ id goes into conversationId, which the
    read, append and delete requests use; submit an ingest job and its id goes into jobId, which the
    job read and cancel requests use.
@@ -1039,10 +1040,15 @@ unique per upload and the same file posted twice never overwrites the first impo
 
 Only array elements are indexed. A JSON body that is the array itself, or an object carrying one
 (an API page, an export wrapper), contributes its elements: the wrapper is never a document, and
-a JSON body with no array at all answers 400 instead of being indexed whole. A body counts as
+a JSON body with no array at all answers 400 instead of being indexed whole. A record that wraps
+its article in a content object is a wrapper too: the fields of that element are lifted into the
+document, so the article is stored flat instead of nested one level down, and the id is still read
+from the record as it arrived. A body counts as
 JSON only when it opens with { or [ and holds one value, so a CSV whose first cell is quoted or
-numeric is never mistaken for JSON. JSONL and CSV are read as records too; anything else is
-split into documents by mode (auto, blocks, lines, file). The inferred types are chosen for
+numeric is never mistaken for JSON. JSONL and CSV are read as records too, and a JSONL line that
+is an array contributes its own elements - so a dump stored one batch per line indexes its
+articles rather than its lines; anything else is split into documents by mode (auto, blocks,
+lines, file). The inferred types are chosen for
 analytical queries: a string up to 120 characters becomes keyword, so a term filter and an
 aggregation both work on it, while longer prose becomes text with a keyword subfield for exact
 match; integers long, decimals double, ISO dates date, and a field whose values
@@ -1271,9 +1277,11 @@ answer, or one model pass over what the step before it produced. Running a pipel
 single result JSON carrying every step's output, how long it took and the result of the last step,
 so a run can be kept, diffed and compared with the next one.
 
-Seventeen pipelines are seeded: six that cover the main routes, ten more for testing every shape
-the runner executes, and one that times the embedding models of the endpoint index. Every start
-adds the ones that are missing, and POST /api/pipeline/seed writes them on demand:
+Eighteen pipelines are seeded: six that cover the main routes, ten more for testing every shape
+the runner executes, one that times the embedding models of the endpoint index, and one that
+benchmarks them and then builds two cores with the winner.
+Every start adds the ones that are missing, and
+POST /api/pipeline/seed writes them on demand:
 
 | Id | Steps | What it answers |
 | --- | --- | --- |
@@ -1325,10 +1333,24 @@ whatever its type needs without a mapping rejecting it.
 | tagCounts | cores | the cluster's own tag aggregation, as tag and count pairs |
 | rag | limit, persona, model | a cited answer over the hits of the search before it |
 | llm | prompt, json, model, persona | one completion; json asks the host for a JSON object |
+| enhance | style, audience, model | the query rewritten into a brief by the prompt endpoint |
+| expertise | top, model | the expertise areas the query needs, best first, with the personas behind them |
+| embedding | runs, models, activate, text | every embedding model of the endpoint index timed on one probe; activate makes the fastest model's endpoint the active one, so the steps after it run on that model |
+| fileImport | directory, plus every file ingest option (index, idField, append, embed, source, densevector, …) | every .json file of a directory imported into one index, one file after another, each through the path a posted file takes |
+| ingest | queries, coreName, embed, expandQueries, resultLimit, skipSingleTag | a core built from topics: expand the queries, wide net, tag, embed and index |
 
 A step may also carry model and persona, which override the ones the run was called with, and an
 id, which is how the result JSON reports it. Every definition is validated before it is stored: a
-known type, a real search mode, a prompt on an llm step, and a search ahead of any rag step.
+known type, a real search mode, a prompt on an llm step, a coreName on an ingest step, a
+directory on a fileImport step, and a search ahead of any rag step.
+
+The embed-then-ingest sample chains exactly that: the benchmark runs first and activates the
+fastest embedding endpoint, then the two ingest steps build the microplastics core and the space
+craft design core, so one run shows the model choice and what it costs:
+
+    curl -s -X POST http://localhost:8080/api/pipeline/embed-then-ingest/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
 
 ### Placeholders
 
@@ -1337,7 +1359,7 @@ steps produced: {{query}} is the query the run was called with, {{hits}} the hit
 as numbered lines, {{tags}} the last tag counts as tag (count), and {{input}} the text of the last
 step.
 
-### One run of each of the seventeen
+### One run of each of the eighteen
 
 Every seeded pipeline, with the question its run answers:
 
@@ -1360,9 +1382,10 @@ Every seeded pipeline, with the question its run answers:
 | 15 | question-set | five questions these sources can already answer, as JSON |
 | 16 | full-audit | BM25, kNN, hybrid and a cited answer in one four step run |
 | 17 | embedding-benchmark | every embedding model of the LLM endpoint index timed: the fastest first |
+| 18 | embed-then-ingest | the fastest embedding model activated, then two cores built from topics |
 
 The run body is the query alone; model and persona are optional, and a step that carries its own
-wins over the one the run was given. The same seventeen commands are block 15 of /api/help, so a
+wins over the one the run was given. The same eighteen commands are block 15 of /api/help, so a
 sheet taken from the service always matches this list:
 
     # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
@@ -1449,8 +1472,13 @@ sheet taken from the service always matches this list:
     curl -s -X POST http://localhost:8080/api/pipeline/embedding-benchmark/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # embed-then-ingest - the fastest embedding model activated, then two cores built from topics
+    curl -s -X POST http://localhost:8080/api/pipeline/embed-then-ingest/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
 
-### The seventeen on their own
+### The eighteen on their own
 
 scripts/test-pipelines.sh runs the sample pipelines and nothing else: no ingest, no personas, no
 fixtures, so it answers one question - does the pipeline layer run every shape it publishes. It
@@ -1464,9 +1492,9 @@ of that run. A pipeline passes when its run answers 200 with "ok":true and a ste
 
 The topic defaults to "microplastics in marine food webs and marine conservation", which the
 sample set covers, and the exit code is the number of pipelines that failed, so it is 0 only when
-all seventeen pass.
+all eighteen pass.
 tags-only and retrieval-only make no model call, so they pass on a service without Ollama; the
-other fourteen need one, and a run that answers ok:false carries the reason in its failing step.
+other fifteen need one, and a run that answers ok:false carries the reason in its failing step.
 
 ### The endpoints
 
@@ -1585,8 +1613,8 @@ reads), limited by ?limit= and capped at 10000 documents:
 
 ## Works for me :)
 
-Cold machine to a fully checked installation, three blocks. Paste them one after another in the
-project root; only the last one takes a while.
+Cold machine to a fully checked installation, four blocks. Paste them one after another in the
+project root; only the last two take a while.
 
     # 1  free the port, then build the jar and start it in the background
     killall -9 java
@@ -1595,22 +1623,28 @@ project root; only the last one takes a while.
     # 2  wait for the port instead of guessing a sleep: health answers when it is ready
     until curl -sf http://localhost:8080/api/health > /dev/null; do sleep 1; done
 
-    # 3  every script, in the order they depend on each other: the personas, then the sample
-    #    documents, then the whole pipeline twice, then the seventeen sample pipelines on their own
+    # 3  the wikipedia chunks, when there are any: put the enwiki_namespace_0_0000* files into
+    #    sample-data/wikipedia first, then post every one of them into a single index. Skip this
+    #    block while the folder holds only its README - it then says so and exits 1
+    bash scripts/import-wikipedia.sh
+
+    # 4  every script, in the order they depend on each other: the personas, then the sample
+    #    documents, then the whole pipeline twice, then the eighteen sample pipelines on their own
     bash scripts/import-personas.sh \
       && bash scripts/import-samples.sh \
       && bash scripts/verify.sh \
       && bash scripts/test-pipelines.sh \
       && bash scripts/test.sh
 
-The five scripts, what each one does and what it takes:
+The six scripts, what each one does and what it takes:
 
 | Script | What it does | Arguments and variables |
 | --- | --- | --- |
 | scripts/import-personas.sh | imports a persona export and prints the registry | the file (the shipped sample by default), then the base URL |
 | scripts/import-samples.sh | loads the 27 documents, the 36,937 quotes and the persona export | the base URL, then a source index name for the documents |
+| scripts/import-wikipedia.sh | posts every enwiki_namespace_0_0000* chunk of sample-data/wikipedia into one index, each file appended after the last | the base URL, then the index name (articles by default); WIKI_DIR for another folder of chunks |
 | scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
-| scripts/test-pipelines.sh | the seventeen sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
+| scripts/test-pipelines.sh | the eighteen sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |
 
 Each one is self-contained, so any of them can be run on its own against a service that already
@@ -1619,6 +1653,7 @@ has its data:
     # the ones that take arguments, against your own host, core, topic and file
     bash scripts/import-personas.sh ~/personas.json http://host:8080
     bash scripts/import-samples.sh http://host:8080 knowledge_source_mine
+    bash scripts/import-wikipedia.sh http://host:8080 my_index
     bash scripts/verify.sh http://host:8080 mycore
     bash scripts/test.sh http://host:8080 mycore
     bash scripts/test-pipelines.sh http://host:8080
