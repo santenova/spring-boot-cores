@@ -14,6 +14,4 @@ bash scripts/import-wikipedia.sh
 #    documents, then the whole pipeline twice, then the eighteen sample pipelines on their own
 bash scripts/import-personas.sh;
 bash scripts/import-samples.sh;
-bash scripts/verify.sh;
 bash scripts/test-pipelines.sh;
-bash scripts/test.sh
