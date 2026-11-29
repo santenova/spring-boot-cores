@@ -1790,30 +1790,6 @@
             }
           },
           "response": []
-        },
-        {
-          "name": "Blank task, refused",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/solution",
-            "description": "400: a blank task is never sent to the model",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"task\": \"\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "response": []
         }
       ]
     },

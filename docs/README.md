@@ -1,6 +1,6 @@
 # tactical-core API reference
 
-Every endpoint the service answers, as Markdown: 118 calls in 14 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the copy-paste sheet at `/api/help`, so the three can never disagree.
+Every endpoint the service answers, as Markdown: 117 calls in 14 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the copy-paste sheet at `/api/help`, so the three can never disagree.
 
 - **Base URL** - `http://localhost:8080` unless a command names another host.
 - **Keys** - with `tactical.security.enabled` on, every `/api` call carries a key in `X-API-Key` or as `Authorization: Bearer`. An unknown or missing key answers 401, a key over its per-minute rate answers 429. The documentation page, the chat page, `/api/health`, `/api/help` and the telemetry socket stay open.
@@ -23,7 +23,7 @@ Every endpoint the service answers, as Markdown: 118 calls in 14 areas, one file
 | [CHAT & PERSONAS](endpoints/chat.md) | 15 | A persona is imported or defined once, then named in the body; the answer reports which one framed it. |
 | [TEXT TRANSFORMS](endpoints/text.md) | 12 | One endpoint, four modes, and named passes inside each: grammar, consistency, formatting, clarity and bias for correction; direct and transcreation for translation; concise, expand, flow, vocabulary and SEO for... |
 | [PROMPT ENHANCEMENT](endpoints/prompt.md) | 5 | One rough prompt in, one prompt a model can act on out: the role, the context, the constraints and the format, plus what was added. |
-| [SOLUTION](endpoints/solution.md) | 4 | A task in, a solution out, as a pipeline of three steps: the task is sharpened, the expertise areas it needs are ranked across the persona registry, and the answer is written in the voice that fits. |
+| [SOLUTION](endpoints/solution.md) | 3 | A task in, a solution out, as a pipeline of three steps: the task is sharpened, the expertise areas it needs are ranked across the persona registry, and the answer is written in the voice that fits. |
 | [PROMPT VERSIONS](endpoints/prompts.md) | 10 | A prompt is a stored template with a history: every revision is kept in the order it was written, one is marked active, and the active one is what a caller gets when it names no version. |
 | [INDICE SCROLLING](endpoints/scroll.md) | 4 | A whole index read a page at a time. from/size stops at ten thousand documents; a scroll does not, because the cluster holds a cursor and hands out one page per call from a single snapshot. Open it, ask it for pages... |
 | [CORES, EXPORT & REPORTS](endpoints/cores.md) | 6 | The vector field can be repaired on an existing core; the export leaves the vector out on purpose. |
@@ -128,7 +128,6 @@ Every endpoint the service answers, as Markdown: 118 calls in 14 areas, one file
 | POST | `/api/prompt/expand` | [PROMPT ENHANCEMENT](endpoints/prompt.md) |
 | POST | `/api/solution` | [SOLUTION](endpoints/solution.md) |
 | POST | `/api/solution (detailed)` | [SOLUTION](endpoints/solution.md) |
-| POST | `/api/solution (blank task)` | [SOLUTION](endpoints/solution.md) |
 | POST | `/api/solution (style, not translation)` | [SOLUTION](endpoints/solution.md) |
 | POST | `/api/prompts` | [PROMPT VERSIONS](endpoints/prompts.md) |
 | POST | `/api/prompts/{id}/versions` | [PROMPT VERSIONS](endpoints/prompts.md) |
