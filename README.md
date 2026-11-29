@@ -54,6 +54,7 @@ only change needed to swap providers.
 - [Project structure](#project-structure)
 - [Verify the installation](#verify-the-installation)
 - [Postman](#postman)
+- [The CLI](#the-cli)
 - [Endpoints](#endpoints)
 - [API reference in Markdown](#api-reference-in-markdown)
 - [Sample data](#sample-data)
@@ -232,6 +233,7 @@ takes the service down. Each entry carries its own optional basic auth credentia
       scripts/import-personas.sh      imports a persona file into a running service
       scripts/import-samples.sh       loads every file in sample-data into the cluster
       scripts/import-wikipedia.sh     every wikipedia chunk of sample-data/wikipedia into one index
+      scripts/tactical                the REST API from the shell, one command per task
       sample-data/documents.ndjson    27 source documents, one per line
       sample-data/quotes.csv          36,937 quotes with author and tags
       sample-data/personas-export.json 415 personas, imported at startup
@@ -506,6 +508,47 @@ A request whose description says it is destructive deletes something: the core, 
 conversation, a pipeline, an ingest job or an S3 profile. Every other request only reads or adds.
 The collection is the same ground the copy-paste sheet covers, so a request that fails can be
 compared with its curl line from /api/help.
+
+## The CLI
+
+The API is complete, but a task needs two or three calls in the right order, with the ids of the
+first pasted into the second. scripts/tactical does that ordering once, and takes the shortest
+route the API offers for each task:
+
+| Command | What it does | Calls it saves |
+| --- | --- | --- |
+| scripts/tactical health | both dependencies, the core count, the persona count | - |
+| scripts/tactical cores | every core with its documents and its vectors | - |
+| scripts/tactical search "query" | one retrieval: --mode text, knn or hybrid, --k, --tags | - |
+| scripts/tactical ask "question" | retrieval and a cited answer | one request instead of a search whose hits are pasted into a synthesis |
+| scripts/tactical chat "prompt" | one chat turn: --persona | - |
+| scripts/tactical route "prompt" | the persona that should answer, and its answer | - |
+| scripts/tactical pipeline list | the stored pipelines | - |
+| scripts/tactical pipeline run id [query] | the whole multi-step run | one request for every step of the run |
+| scripts/tactical ingest "topic" | build a core, synchronously | no job to poll |
+| scripts/tactical export core | the whole index as NDJSON | pages of /api/scroll, so the 10,000 document export cap never applies |
+| scripts/tactical usage | the counters, the per-model split and the daily budget | - |
+| scripts/tactical keys | every key with its rate and its spend | - |
+| scripts/tactical keys new name | create a key: --per-minute | - |
+| scripts/tactical personas | the registry | - |
+
+Configure it once, in your shell or in ~/.bashrc:
+
+    export TACTICAL_BASE=http://localhost:8080
+    export TACTICAL_KEY=tac_...        # only when tactical.security.enabled=true
+
+    scripts/tactical ask "which species take up microplastics fastest?" --persona marine-biologist
+    scripts/tactical pipeline run reranked-cited-answer "microplastics in marine food webs"
+    scripts/tactical search "microplastics" --mode knn --k 5
+    scripts/tactical export verify --out verify.ndjson --size 1000
+
+Every command also takes --base, --key and --json: --json prints the answer exactly as it
+arrived, so a pipe into another tool gets the wire format instead of the table. scripts/tactical
+--help prints the same list.
+
+Nothing beyond curl, sed and python3 is needed: the tables are printed by one small Python
+program inside the script, so the same file runs unchanged on a bare machine. A command that
+fails exits non-zero, which is what a script or a CI step checks.
 
 ## Endpoints
 
@@ -1979,7 +2022,7 @@ project root; only the last two take a while.
       && bash scripts/test-pipelines.sh \
       && bash scripts/test.sh
 
-The six scripts, what each one does and what it takes:
+The seven scripts, what each one does and what it takes:
 
 | Script | What it does | Arguments and variables |
 | --- | --- | --- |
@@ -1989,6 +2032,7 @@ The six scripts, what each one does and what it takes:
 | scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
 | scripts/test-pipelines.sh | the thirty sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |
+| scripts/tactical | the API from the shell, one command per task, --json for the raw answer | --base, --key, --json; TACTICAL_BASE, TACTICAL_KEY, TACTICAL_TIMEOUT |
 
 Each one is self-contained, so any of them can be run on its own against a service that already
 has its data:

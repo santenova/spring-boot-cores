@@ -1,0 +1,498 @@
+#!/usr/bin/env bash
+# tactical - the tactical-core REST API from the shell, one command per task.
+#
+# The point is not to wrap curl: it is to take the shortest route the API offers for each task, so
+# nobody chains calls by hand any more.
+#
+#   ask        one request (POST /api/rag/chat) instead of a search and then a synthesis
+#   pipeline   one request for a whole multi-step run instead of one per step
+#   ingest     the synchronous call, so there is no job to poll
+#   export     pages an index with /api/scroll, so the 10,000 document export cap never applies
+#
+# Configure it once, in your shell or in ~/.bashrc:
+#   export TACTICAL_BASE=http://localhost:8080
+#   export TACTICAL_KEY=tac_...        # only when tactical.security.enabled=true
+#
+# Usage:
+#   scripts/tactical health
+#   scripts/tactical cores
+#   scripts/tactical search "microplastics in marine food webs" --mode hybrid --k 8
+#   scripts/tactical ask "which species take up microplastics fastest?" --persona marine-biologist
+#   scripts/tactical chat "one word: ocean" [--persona marine-biologist]
+#   scripts/tactical route "which species take up microplastics fastest?"
+#   scripts/tactical pipeline list
+#   scripts/tactical pipeline run hybrid-cited-answer "microplastics in marine food webs"
+#   scripts/tactical ingest "microplastics in marine food webs" --core verify
+#   scripts/tactical export verify --out verify.ndjson
+#   scripts/tactical usage
+#   scripts/tactical keys
+#   scripts/tactical keys new laptop --per-minute 120
+#   scripts/tactical personas
+#
+# Every command also takes --base, --key and --json: --json prints the answer exactly as it
+# arrived, which is what a pipe into another tool wants.
+set -uo pipefail
+
+BASE="${TACTICAL_BASE:-http://localhost:8080}"
+KEY="${TACTICAL_KEY:-}"
+TIMEOUT="${TACTICAL_TIMEOUT:-180}"
+RAW=0
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+die() { printf 'tactical: %s\n' "$*" >&2; exit 1; }
+
+# --- one request layer: gzip, a bounded wait, the key only when one is configured ----------
+call() { # call <method> <path> [json body]
+  local method="$1" path="$2" body="${3:-}"
+  local args=(-sS --compressed --max-time "$TIMEOUT" -X "$method" "$BASE$path" -H 'Accept: application/json')
+  [ -n "$KEY" ] && args+=(-H "X-API-Key: $KEY")
+  [ -n "$body" ] && args+=(-H 'Content-Type: application/json' --data-binary "$body")
+  command curl "${args[@]}"
+}
+
+json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+json_array() { # json_array a,b -> ["a","b"]
+  printf '%s' "$1" | awk -F, '{ printf "["; for (i = 1; i <= NF; i++) printf "%s\"%s\"", (i > 1 ? "," : ""), $i; printf "]" }'
+}
+
+# --- the tables: one Python program, so a view is a function, not a sed expression ----------
+render() { # render <view> <file> [out file]
+  python3 - "$@" <<'PY'
+import json
+import sys
+
+view = sys.argv[1]
+path = sys.argv[2]
+extra = sys.argv[3] if len(sys.argv) > 3 else ""
+
+with open(path, encoding="utf-8") as handle:
+    data = json.load(handle)
+
+
+def clip(text, width=72):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def answer_of(d):
+    answer = d.get("answer") or (d.get("result") or {}).get("answer") or ""
+    return answer.strip() or json.dumps(d, indent=2, ensure_ascii=False)[:1200]
+
+
+def health(d):
+    up = lambda value: "UP" if value else "DOWN"
+    print(f"ollama         {up(d.get('ollama'))}   models {d.get('models', '-')}")
+    print(f"elasticsearch  {up(d.get('elasticsearch'))}   cores {d.get('cores', '-')}")
+    print(f"personas       {d.get('personas', 0)}")
+    for name in ("ollamaError", "elasticError"):
+        if d.get(name):
+            print(f"{name}: {clip(d[name], 100)}")
+
+
+def cores(d):
+    if not d:
+        print('no cores yet: scripts/tactical ingest "a topic" --core verify')
+        return
+    print(f"{'index':38}{'documents':>10}  vectors  dims")
+    for row in d:
+        print(f"{row.get('index', ''):38}{row.get('documents', 0):>10}  "
+              f"{'yes' if row.get('hasVectors') else 'no':7}  {row.get('dims', '-')}")
+
+
+def search(d):
+    hits = d.get("hits") or []
+    print(f"{d.get('total', len(hits))} hits in {d.get('tookMs', '?')} ms")
+    if d.get("scopeNote"):
+        print(f"note: {d['scopeNote']}")
+    for number, hit in enumerate(hits, 1):
+        where = f"{hit.get('index', '')}/{hit.get('id', '')}"
+        title = hit.get("title") or hit.get("snippet") or ""
+        print(f"{number:>3}  {float(hit.get('score') or 0):>8.4f}  {clip(where, 32):32}  {clip(title)}")
+
+
+def ask(d):
+    print(answer_of(d))
+    print()
+    print(f"{len(d.get('sources') or [])} sources · persona {d.get('persona') or '-'} · "
+          f"{d.get('model', '?')} · {d.get('tookMs', '?')} ms")
+
+
+def chat(d):
+    print(answer_of(d))
+    print()
+    print(f"{d.get('model', '?')} · persona {d.get('persona') or '-'} · {d.get('timeMs', '?')} ms")
+
+
+def route(d):
+    print(f"{d.get('name') or d.get('persona') or 'no match'}  ({d.get('persona') or '-'})")
+    if d.get("reason"):
+        print(f"reason: {clip(d['reason'], 100)}")
+    print()
+    print(answer_of(d))
+
+
+def pipelines(d):
+    rows = d.get("pipelines") or d.get("items") or d.get("data") or []
+    print(f"{len(rows)} pipelines stored")
+    for row in rows:
+        steps = len(row.get("steps") or [])
+        word = "step " if steps == 1 else "steps"
+        print(f"  {str(row.get('id', '')):26} {steps:>2} {word}  {clip(row.get('name', ''), 52)}")
+
+
+def run(d):
+    state = "ok" if d.get("ok") else "FAILED"
+    print(f"{d.get('id', '?')}  {state}  {d.get('tookMs', '?')} ms  {d.get('hits', '-')} hits")
+    for step in d.get("steps") or []:
+        mark = "ok  " if step.get("ok") else "FAIL"
+        print(f"  {mark} {str(step.get('step', '')):4} {str(step.get('type', '')):12} "
+              f"{str(step.get('ms', '?')):>7} ms  {clip(step.get('summary', ''), 52)}")
+        if step.get("error"):
+            print(f"       {clip(step['error'], 96)}")
+    print()
+    print(answer_of(d))
+
+
+def ingest(d):
+    print(f"indexed {d.get('indexed', 0)}   failed {d.get('failed', 0)}   vectors {d.get('vectors', 0)}")
+    for line in (d.get("log") or [])[-5:]:
+        print(f"  {clip(line, 110)}")
+
+
+def usage(d):
+    print(f"{d.get('calls', 0)} calls   {d.get('prompt_tokens', 0)} in   "
+          f"{d.get('completion_tokens', 0)} out   {d.get('total_tokens', 0)} tokens")
+    for row in d.get("models") or []:
+        print(f"  {clip(row.get('model', ''), 40):40} {row.get('calls', 0):>6} calls  "
+              f"{row.get('total_tokens', 0):>10} tokens")
+    for row in d.get("keys") or []:
+        print(f"  key {clip(row.get('key', ''), 24):24} {row.get('calls', 0):>6} calls  "
+              f"{row.get('total_tokens', 0):>10} tokens")
+    budget = d.get("budget") or {}
+    if budget:
+        cap = budget.get("dailyTokens") or 0
+        print(f"budget {budget.get('endpoint', '?')}: {budget.get('used', 0)} of "
+              f"{cap or 'no cap'} tokens today ({budget.get('mode', 'warn')})")
+
+
+def keys(d):
+    print(f"required {d.get('required')} · header {d.get('header')}")
+    for row in d.get("keys") or []:
+        print(f"  {str(row.get('id', '')):14} {clip(row.get('name', ''), 22):22} "
+              f"{str(row.get('perMinute', 0)):>5}/min  {row.get('calls', 0):>7} calls  "
+              f"{row.get('tokens', 0):>10} tokens")
+
+
+def key(d):
+    print(d.get("key", ""))
+    print()
+    print(f"{d.get('name', '')} · {d.get('perMinute', 0)} calls a minute · {d.get('note', '')}")
+
+
+def personas(d):
+    rows = d if isinstance(d, list) else (d.get("personas") or d.get("items") or d.get("data") or [])
+    print(f"{len(rows)} personas")
+    for row in rows[:20]:
+        print(f"  {str(row.get('id', '')):34} {clip(row.get('name', ''), 40)}")
+    if len(rows) > 20:
+        print(f"  ... {len(rows) - 20} more")
+
+
+def page(d):
+    rows = d.get("hits") or []
+    with open(extra, "a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(len(rows), d.get("scroll_id", ""))
+
+
+def clip(text, width=72):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def answer_of(d):
+    answer = d.get("answer") or (d.get("result") or {}).get("answer") or ""
+    return answer.strip() or json.dumps(d, indent=2, ensure_ascii=False)[:1200]
+
+
+VIEWS = {
+    "health": health,
+    "cores": cores,
+    "search": search,
+    "ask": ask,
+    "chat": chat,
+    "route": route,
+    "pipelines": pipelines,
+    "run": run,
+    "ingest": ingest,
+    "usage": usage,
+    "keys": keys,
+    "key": key,
+    "personas": personas,
+}
+
+if view == "page":
+    page(data)
+elif view in VIEWS:
+    VIEWS[view](data)
+else:
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+PY
+}
+
+# --- commands ----------------------------------------------------------------------------
+
+cmd_health() {
+  local f="$TMP/health.json"
+  call GET /api/health > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render health "$f"; fi
+}
+
+cmd_cores() {
+  local f="$TMP/cores.json"
+  call GET /api/cores > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render cores "$f"; fi
+}
+
+cmd_search() {
+  local question="${ARGS[1]:-}"
+  [ -n "$question" ] || die 'usage: tactical search "query" [--mode text|knn|hybrid] [--k N] [--tags a,b]'
+  local body="{\"query\":\"$(json_str "$question")\",\"mode\":\"$MODE\",\"k\":$K"
+  [ -n "$TAGS" ] && body="$body,\"tags\":$(json_array "$TAGS")"
+  body="$body}"
+  local f="$TMP/search.json"
+  call POST /api/search "$body" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render search "$f"; fi
+}
+
+# Retrieval and the cited answer in ONE request: the API composes the turn, so the hits never have
+# to be pasted from one call into the next.
+cmd_ask() {
+  local question="${ARGS[1]:-}"
+  [ -n "$question" ] || die 'usage: tactical ask "question" [--persona id] [--mode text|knn|hybrid] [--k N]'
+  local body="{\"query\":\"$(json_str "$question")\",\"mode\":\"$MODE\",\"k\":$K"
+  [ -n "$PERSONA" ] && body="$body,\"persona\":\"$(json_str "$PERSONA")\""
+  body="$body}"
+  local f="$TMP/ask.json"
+  call POST /api/rag/chat "$body" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render ask "$f"; fi
+}
+
+cmd_chat() {
+  local prompt="${ARGS[1]:-}"
+  [ -n "$prompt" ] || die 'usage: tactical chat "prompt" [--persona marine-biologist]'
+  local body="{\"prompt\":\"$(json_str "$prompt")\""
+  [ -n "$PERSONA" ] && body="$body,\"persona\":\"$(json_str "$PERSONA")\""
+  body="$body}"
+  local f="$TMP/chat.json"
+  call POST /api/chat "$body" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render chat "$f"; fi
+}
+
+cmd_route() {
+  local prompt="${ARGS[1]:-}"
+  [ -n "$prompt" ] || die 'usage: tactical route "prompt"'
+  local f="$TMP/route.json"
+  call POST /api/personas/route "{\"prompt\":\"$(json_str "$prompt")\"}" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render route "$f"; fi
+}
+
+cmd_search() {
+  local question="${ARGS[1]:-}"
+  [ -n "$question" ] || die 'usage: tactical search "query" [--mode text|knn|hybrid] [--k N] [--tags a,b]'
+  local body="{\"query\":\"$(json_str "$question")\",\"mode\":\"$MODE\",\"k\":$K"
+  [ -n "$TAGS" ] && body="$body,\"tags\":$(json_array "$TAGS")"
+  body="$body}"
+  local f="$TMP/search.json"
+  call POST /api/search "$body" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render search "$f"; fi
+}
+
+cmd_pipeline() {
+  local f="$TMP/pipeline.json"
+  case "$SUB" in
+    list|"")
+      call GET /api/pipeline > "$f"
+      [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render pipelines "$f"; fi
+      ;;
+    run)
+      local id="${ARGS[2]:-}"
+      [ -n "$id" ] || die 'usage: tactical pipeline run <id> [query]'
+      local question="${ARGS[3]:-microplastics in marine food webs and marine conservation}"
+      call POST "/api/pipeline/$id/run" "{\"query\":\"$(json_str "$question")\"}" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render run "$f"; fi
+      ;;
+    *) die "usage: tactical pipeline [list | run <id> [query]]" ;;
+  esac
+}
+
+cmd_ingest() {
+  local topic="${ARGS[1]:-}"
+  [ -n "$topic" ] || die 'usage: tactical ingest "topic" [--core name]'
+  local f="$TMP/ingest.json"
+  # The synchronous call answers when the core is built, so nothing has to be polled. A run longer
+  # than TACTICAL_TIMEOUT belongs on POST /api/ingest/jobs instead.
+  local body="{\"queries\":[\"$(json_str "$topic")\"],\"coreName\":\"$(json_str "$CORE")\",\"embed\":true}"
+  call POST /api/ingest "$body" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render ingest "$f"; fi
+}
+
+# A whole index, page by page: the export endpoint stops at ten thousand documents, a scroll does
+# not, and every page comes from one snapshot, so nothing moves under the reader.
+cmd_export() {
+  local core="${ARGS[1]:-}"
+  [ -n "$core" ] || die 'usage: tactical export <Core> [--out file] [--size N]'
+  local out="${OUT:-$core.ndjson}"
+  local page="$TMP/scroll-0.json"
+  : > "$out"
+  call POST /api/scroll "{\"index\":\"$(json_str "$core")\",\"size\":$SIZE}" > "$page"
+  [ -s "$page" ] || die "no answer from $BASE - is the service up?"
+  local got sid total=0 pages=0
+  while :; do
+    read -r got sid <<< "$(render page "$page" "$out")"
+    got="${got:-0}"
+    pages=$(( pages + 1 ))
+    total=$(( total + got ))
+    printf '   page %-3d %5d docs   %d so far\n' "$pages" "$got" "$total"
+    [ "$got" -gt 0 ] || break
+    page="$TMP/page-$pages.json"
+    call POST /api/scroll/next "{\"scrollId\":\"$(json_str "$sid")\"}" > "$page"
+    [ -s "$page" ] || die "the cursor ended early"
+  done
+  [ -n "${sid:-}" ] && call POST /api/scroll/clear "{\"scrollId\":\"$(json_str "$sid")\"}" > /dev/null
+  printf '%d documents in %d pages -> %s\n' "$total" "$pages" "$out"
+}
+
+cmd_usage() {
+  local f="$TMP/usage.json"
+  call GET "/api/llm/usage?limit=$LIMIT" > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render usage "$f"; fi
+}
+
+cmd_keys() {
+  local f="$TMP/keys.json"
+  case "$SUB" in
+    new)
+      local name="${ARGS[2]:-cli}"
+      local body="{\"name\":\"$(json_str "$name")\""
+      [ -n "$PER_MINUTE" ] && body="$body,\"perMinute\":$PER_MINUTE"
+      body="$body}"
+      call POST /api/keys "$body" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render key "$f"; fi
+      ;;
+    *)
+      call GET /api/keys > "$f"
+      [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render keys "$f"; fi
+      ;;
+  esac
+}
+
+cmd_personas() {
+  local f="$TMP/personas.json"
+  call GET /api/personas > "$f"
+  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render personas "$f"; fi
+}
+
+usage_text() {
+  cat <<'EOF'
+tactical - the tactical-core REST API from the shell, one command per task.
+
+  health                          both dependencies, the core count, the persona count
+  cores                           every core with its documents and its vectors
+  search "query"                 one retrieval: --mode text|knn|hybrid, --k N, --tags a,b
+  ask "question"                 retrieval and a cited answer in ONE request
+  chat "prompt"                  one chat turn: --persona marine-biologist
+  route "prompt"                 the persona that should answer, and its answer
+  pipeline list                  the stored pipelines
+  pipeline run <id> [query]      the whole multi-step run in ONE request
+  ingest "topic"                 build a core, synchronously: --core name
+  export <core>                  the whole index as NDJSON, paged by /api/scroll
+  usage                          the counters, the per-model split and the daily budget
+  keys                           every key with its rate and its spend
+  keys new <name>                create a key: --per-minute N (the secret is shown once)
+  personas                       the registry
+
+Flags, on every command:
+  --base URL     the service (default TACTICAL_BASE, else http://localhost:8080)
+  --key NAME     the API key (default TACTICAL_KEY; needed only when security is on)
+  --json         print the answer exactly as it arrived, for a pipe into another tool
+
+Only curl, sed and python3 are used, so the same script runs on a bare machine.
+EOF
+}
+
+# --- the argument line -------------------------------------------------------------------
+MODE="hybrid"
+K=8
+PERSONA=""
+TAGS=""
+CORE="verify"
+OUT=""
+PER_MINUTE=""
+SIZE=500
+LIMIT=20
+ARGS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base) BASE="$2"; shift 2 ;;
+    --key) KEY="$2"; shift 2 ;;
+    --json) RAW=1; shift ;;
+    --mode) MODE="$2"; shift 2 ;;
+    --k) K="$2"; shift 2 ;;
+    --tags) TAGS="$2"; shift 2 ;;
+    --persona) PERSONA="$2"; shift 2 ;;
+    --core) CORE="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    --per-minute) PER_MINUTE="$2"; shift 2 ;;
+    --size) SIZE="$2"; shift 2 ;;
+    --limit) LIMIT="$2"; shift 2 ;;
+    -h|--help) HELP=1; shift ;;
+    -*) die "unknown option $1 (try --help)" ;;
+    *) ARGS+=("$1"); shift ;;
+  esac
+done
+
+BASE="${BASE%/}"
+CMD="${ARGS[0]:-}"
+SUB="${ARGS[1]:-}"
+
+if [ "${HELP:-0}" = 1 ] || [ -z "$CMD" ]; then
+  usage_text
+  exit 0
+fi
+
+command -v python3 > /dev/null || die "python3 prints the tables; --json still prints raw answers"
+
+case "$CMD" in
+  health) cmd_health ;;
+  cores) cmd_cores ;;
+  search) cmd_search ;;
+  ask) cmd_ask ;;
+  chat) cmd_chat ;;
+  route) cmd_route ;;
+  pipeline) cmd_pipeline ;;
+  ingest) cmd_ingest ;;
+  export) cmd_export ;;
+  usage) cmd_usage ;;
+  keys) cmd_keys ;;
+  personas) cmd_personas ;;
+  *) usage_text; die "unknown command: $CMD" ;;
+esac
