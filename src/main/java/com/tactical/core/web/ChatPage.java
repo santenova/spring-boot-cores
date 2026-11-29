@@ -118,7 +118,8 @@ var sendButton = document.getElementById('send');
 var hostNote = document.getElementById('hostnote');
 var conversationSelect = document.getElementById('conversation');
 var personaSelect = document.getElementById('persona');
-var history = [];
+/* the turns of the open thread; not named "history", which a browser already owns */
+var threadTurns = [];
 
 /* The voice picker: every imported persona, and the default voice as the first option */
 async function loadPersonas() {
@@ -250,7 +251,7 @@ function showEmpty() {
 
 function renderThread(messages) {
   thread.innerHTML = '';
-  history = messages.map(function (message) {
+  threadTurns = messages.map(function (message) {
     return { role: message.role === 'user' ? 'user' : 'assistant', content: message.content || '' };
   });
   if (!messages.length) {
@@ -329,7 +330,7 @@ async function send() {
   if (empty) empty.remove();
   bubble('user', text);
   var box = bubble('assistant', '');
-  var turns = history.concat([{ role: 'user', content: text }]);
+  var turns = threadTurns.concat([{ role: 'user', content: text }]);
   var answer = '';
   statusLine.textContent = 'streaming from ' + select.value + ' ...';
   try {
@@ -368,7 +369,7 @@ async function send() {
       }
     }
     if (!answer) box.textContent = '(the host returned no answer)';
-    history = answer ? turns.concat([{ role: 'assistant', content: answer }]) : turns;
+    threadTurns = answer ? turns.concat([{ role: 'assistant', content: answer }]) : turns;
     await store(turns, answer);
   } catch (error) {
     if (!answer) box.textContent = 'Request failed: ' + error.message;

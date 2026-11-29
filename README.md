@@ -55,6 +55,7 @@ only change needed to swap providers.
 - [Verify the installation](#verify-the-installation)
 - [Postman](#postman)
 - [Endpoints](#endpoints)
+- [API reference in Markdown](#api-reference-in-markdown)
 - [Sample data](#sample-data)
 - [Personas](#personas)
 - [Posting a file](#posting-a-file)
@@ -223,6 +224,8 @@ takes the service down. Each entry carries its own optional basic auth credentia
       pom.xml
       .env.example
       README.md
+      docs/README.md                  the API reference: every area, and every endpoint at a glance
+      docs/endpoints/*.md             one file per area: the calls as a table, then as curl
       scripts/verify.sh               every pipeline, PASS or FAIL, exit code = failures
       scripts/test.sh                 the same calls as plain curl pipelines
       scripts/test-pipelines.sh       the thirty sample pipelines only, PASS or FAIL
@@ -436,6 +439,20 @@ seeded pipelines, one command each.
 
 The order is the order scripts/verify.sh uses, so the sheet also runs top to bottom as a shell
 script; the last line, which deletes the core, is marked destructive.
+
+## API reference in Markdown
+
+The same catalog the documentation page and the copy-paste sheet are built from is also written out
+as Markdown, so an editor, a wiki or a code review can read the API without a running service:
+
+    docs/README.md                  the conventions, the areas, and every endpoint at a glance
+    docs/endpoints/install.md       one file per area: a table of its calls, then the calls as curl
+
+There are fourteen area files - install, keys, llm, pipeline, ingest, search, rag, chat, text,
+prompt, solution, prompts, scroll and cores - and the index lists every call with the area it
+belongs to, so a search for a path lands on the file that documents it. This README, the page at
+the root and the sheet at /api/help are generated from that one list, so an endpoint is documented
+in all of them or in none.
 
 ## Postman
 
