@@ -1,0 +1,50 @@
+# LLM ENDPOINTS
+
+Every OpenAI-compatible host the service can talk to, one entry each and exactly one active. The index is seeded from tactical.llm.endpoints and always carries a local ollama entry; a provider is switched at runtime, with no restart, and a token is never returned.
+
+8 calls. Every address is relative to `http://localhost:8080` unless the command names another host.
+
+| Method | Path | Arguments | What it does |
+| --- | --- | --- | --- |
+| GET | `/api/llm/endpoints` | - | The index: the active id, and every endpoint with its base URL, both model names and whether a token is set |
+| POST | `/api/llm/endpoints` | id or label, baseUrl, chatModel, embeddingModel, apiKey, optional active | Define or replace one host: the id comes from the body or the label, slugged; the token of an entry being replaced is kept when the body sends none |
+| GET | `/api/llm/usage` | limit | Token accounting for the whole API: the totals, the per-model and per-key breakdowns, the newest calls, and the budget of the active endpoint with what it has spent today |
+| GET | `/api/telemetry` | limit | Global telemetry in the OpenAI list envelope: the newest usage records of every LLM connection as data, the totals of the whole log, the per-model breakdown, the live subscriber count and the subscription path |
+| WS | `/ws/telemetry` | - | The subscription: one greeting frame, then one telemetry.event per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object. Read-only, and every subscriber receives every event |
+| POST | `/api/llm/endpoints/{id}/activate` | - | Make one endpoint the host every model call goes to — chat, embeddings, expansion and synthesis alike |
+| DELETE | `/api/llm/endpoints/{id}` | - | Remove one endpoint and report the new active id; the last entry cannot go |
+| POST | `/api/llm/embeddings/benchmark` | text, runs (2 by default, 5 at most), models, activate | Every embedding model of the endpoint index embedded on one probe and timed: with no models in the body, every model the host serves whose id carries "embed" plus the endpoint's configured embedding model; fastest first, the winner as fastest, the same rows as a plain-text table, and the winning endpoint activated when activate is true |
+
+## The same calls as curl
+
+```bash
+# GET /api/llm/endpoints
+curl -s "http://localhost:8080/api/llm/endpoints"
+
+# POST /api/llm/endpoints
+curl -s -X POST "http://localhost:8080/api/llm/endpoints" -H 'Content-Type: application/json' \
+  -d '{"id":"openai","label":"OpenAI","baseUrl":"https://api.openai.com/v1","apiKey":"...","chatModel":"gpt-4o-mini","embeddingModel":"text-embedding-3-small"}'
+
+# GET /api/llm/usage
+curl -s "http://localhost:8080/api/llm/usage?limit=20"
+
+# GET /api/telemetry
+curl -s "http://localhost:8080/api/telemetry?limit=50"
+
+# WS /ws/telemetry
+websocat ws://localhost:8080/ws/telemetry
+# or
+wscat -c ws://localhost:8080/ws/telemetry
+
+# POST /api/llm/endpoints/{id}/activate
+curl -s -X POST "http://localhost:8080/api/llm/endpoints/openai/activate"
+
+# DELETE /api/llm/endpoints/{id}
+curl -s -X DELETE "http://localhost:8080/api/llm/endpoints/openai"
+
+# POST /api/llm/embeddings/benchmark
+curl -s -X POST "http://localhost:8080/api/llm/embeddings/benchmark" -H 'Content-Type: application/json' \
+  -d '{"runs":2,"activate":false}'
+```
+
+Back to the [reference index](../README.md).
