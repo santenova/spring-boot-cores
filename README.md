@@ -94,13 +94,13 @@ a copy-paste curl command, already addressed to the host you asked it from.
 
 ## Requirements
 
-| What | Why | Check |
-| --- | --- | --- |
-| JDK 21 or newer | the pom targets 21; lower java.version for 17 | java -version |
-| Maven 3.9 or newer | builds the jar | mvn -v |
-| Ollama | chat and embeddings over its OpenAI-compatible API | curl http://localhost:11434/v1/models |
-| One chat model, one embedding model | every ingest and answer calls both | ollama list |
-| Elasticsearch 8.x | the source documents and the knowledge cores | curl http://localhost:9200 |
+| What                                | Why                                                | Check                                 |
+| ----------------------------------- | -------------------------------------------------- | ------------------------------------- |
+| JDK 21 or newer                     | the pom targets 21; lower java.version for 17      | java -version                         |
+| Maven 3.9 or newer                  | builds the jar                                     | mvn -v                                |
+| Ollama                              | chat and embeddings over its OpenAI-compatible API | curl http://localhost:11434/v1/models |
+| One chat model, one embedding model | every ingest and answer calls both                 | ollama list                           |
+| Elasticsearch 8.x                   | the source documents and the knowledge cores       | curl http://localhost:9200            |
 
 The API key is optional for a local Ollama, but the client always sends a Bearer token, so the
 default is the placeholder value "ollama". Any OpenAI-compatible key works the same way.
@@ -142,61 +142,61 @@ async timeout is raised to ten minutes in application.yml.
 Every setting has an environment variable with a localhost default in
 src/main/resources/application.yml:
 
-| Property | Environment variable | Default | Meaning |
-| --- | --- | --- | --- |
-| tactical.ollama.base-url | OLLAMA_BASE_URL | http://localhost:11434/v1 | OpenAI-compatible base URL |
-| tactical.ollama.api-key | OLLAMA_API_KEY | ollama | Bearer token sent to the host |
-| tactical.ollama.chat-model | OLLAMA_CHAT_MODEL | llama3:latest | model for chat, expansion and synthesis |
-| tactical.ollama.embedding-model | OLLAMA_EMBED_MODEL | nomic-embed-text | model behind the vectors |
-| tactical.llm.active | LLM_ACTIVE | ollama | the endpoint every model call goes to |
-| tactical.llm.endpoints[0].id | - | ollama | the local host, always in the index |
-| tactical.llm.endpoints[0].chat-model | OLLAMA_CHAT_MODEL | llama3:latest | its chat model |
-| tactical.llm.endpoints[1].id | - | openai | a hosted provider in the same index |
-| tactical.llm.endpoints[1].api-key | OPENAI_PROJECT_API_KEY | (empty) | its bearer token, read from the environment |
-| tactical.llm.endpoints[1].chat-model | OPENAI_CHAT_MODEL | gpt-4o-mini | its chat and embedding models |
-| tactical.elastic.active | ES_ACTIVE | local | which endpoint below is used |
-| tactical.elastic.index-prefix | ES_INDEX_PREFIX | knowledge_core_ | core index naming |
-| tactical.elastic.endpoints[0].url | ES_URL | http://localhost:9200 | first cluster |
-| tactical.elastic.endpoints[0].username | ES_USERNAME | (blank) | basic auth for that cluster |
-| tactical.elastic.endpoints[0].password | ES_PASSWORD | (blank) | basic auth for that cluster |
-| tactical.elastic.endpoints[1].url | ES_URL_2 | http://localhost:9201 | second cluster |
-| tactical.search.default-top-k | - | 10 | hits per search when k is not sent |
-| tactical.search.max-top-k | - | 200 | hard ceiling on k |
-| tactical.search.wide-net-limit | - | 10000 | documents pulled per ingest query |
-| tactical.search.rrf-k | - | 60 | fusion constant |
-| tactical.rag.source-limit | - | 50 | sources handed to the model |
-| tactical.rag.max-chars-per-source | - | 2500 | characters read from each original |
-| tactical.rag.max-sentences | - | 6 | sentences kept per source |
-| tactical.security.enabled | SECURITY_ENABLED | false | require an API key on every /api call |
-| tactical.security.rate-limit-per-minute | SECURITY_RATE_LIMIT | 120 | calls a minute one key may make, 0 is no limit |
-| tactical.security.header | SECURITY_HEADER | X-API-Key | the header a key travels in |
-| tactical.budget.mode | BUDGET_MODE | warn | warn logs a spent cap, block refuses the call with 429 |
-| tactical.budget.daily-tokens | BUDGET_DAILY_TOKENS | 0 | tokens the active endpoint may spend a day, 0 is no cap |
-| tactical.pipeline.schedule.tick-ms | - | 30000 | how often the pipeline timer looks for due schedules |
-| tactical.pipeline.schedule.initial-delay-ms | - | 30000 | wait before the timer first looks |
-| tactical.personas.sample-file | PERSONA_SAMPLE_FILE | classpath:sample-data/personas-export.json | JSON imported at startup |
-| tactical.personas.auto-import | PERSONA_AUTO_IMPORT | true | load that file on boot |
-| tactical.personas.default-persona | PERSONA_DEFAULT | (empty) | persona used when a chat body names none |
-| tactical.ingest.batch-size | INGEST_BATCH_SIZE | 10000 | records per bulk request on a file import |
-| tactical.ingest.auto.enabled | INGEST_AUTO_ENABLED | false | switch for timed re-ingestion |
-| tactical.ingest.auto.delay-ms | INGEST_AUTO_DELAY_MS | 900000 | pause between scheduled runs |
-| tactical.ingest.auto.initial-delay-ms | INGEST_AUTO_INITIAL_DELAY_MS | 60000 | wait before the first run |
-| tactical.ingest.auto.core-name | INGEST_AUTO_CORE | scheduled | core the schedule rebuilds |
-| tactical.ingest.auto.embed | INGEST_AUTO_EMBED | true | embed the documents a timed run indexes |
-| tactical.ingest.auto.queries | - | (empty) | topics that core is built from |
-| server.port | SERVER_PORT | 8080 | HTTP port |
-| spring.servlet.multipart.max-file-size | - | 2GB | largest file POST /api/ingest/file takes (max-request-size matches) |
-| tactical.s3.default-profile | S3_DEFAULT_PROFILE | default | the profile a request lands on when it names none |
-| tactical.s3.max-objects | S3_MAX_OBJECTS | 100 | ceiling on the objects one S3 call imports |
-| tactical.s3.profiles[0].id | - | default | the profile name a request selects |
-| tactical.s3.profiles[0].tenant | S3_TENANT | default | the tenant micro id every index of that profile is named with |
-| tactical.s3.profiles[0].endpoint | S3_ENDPOINT | http://localhost:9000 | any S3-compatible host |
-| tactical.s3.profiles[0].region | S3_REGION | us-east-1 | the region the signature is scoped to |
-| tactical.s3.profiles[0].access-key | S3_ACCESS_KEY | minioadmin | the key that reads the bucket |
-| tactical.s3.profiles[0].secret-key | S3_SECRET_KEY | minioadmin | the secret that signs the request |
-| tactical.s3.profiles[0].bucket | S3_BUCKET | documents | the bucket that profile reads |
-| tactical.s3.profiles[0].prefix | S3_PREFIX | (empty) | the key prefix a call imports when it names none |
-| tactical.s3.profiles[0].path-style | S3_PATH_STYLE | true | true for MinIO and Ceph, false for AWS |
+| Property                                    | Environment variable         | Default                                    | Meaning                                                             |
+| ------------------------------------------- | ---------------------------- | ------------------------------------------ | ------------------------------------------------------------------- |
+| tactical.ollama.base-url                    | OLLAMA_BASE_URL              | http://localhost:11434/v1                  | OpenAI-compatible base URL                                          |
+| tactical.ollama.api-key                     | OLLAMA_API_KEY               | ollama                                     | Bearer token sent to the host                                       |
+| tactical.ollama.chat-model                  | OLLAMA_CHAT_MODEL            | llama3:latest                              | model for chat, expansion and synthesis                             |
+| tactical.ollama.embedding-model             | OLLAMA_EMBED_MODEL           | nomic-embed-text                           | model behind the vectors                                            |
+| tactical.llm.active                         | LLM_ACTIVE                   | ollama                                     | the endpoint every model call goes to                               |
+| tactical.llm.endpoints[0].id                | -                            | ollama                                     | the local host, always in the index                                 |
+| tactical.llm.endpoints[0].chat-model        | OLLAMA_CHAT_MODEL            | llama3:latest                              | its chat model                                                      |
+| tactical.llm.endpoints[1].id                | -                            | openai                                     | a hosted provider in the same index                                 |
+| tactical.llm.endpoints[1].api-key           | OPENAI_PROJECT_API_KEY       | (empty)                                    | its bearer token, read from the environment                         |
+| tactical.llm.endpoints[1].chat-model        | OPENAI_CHAT_MODEL            | gpt-4o-mini                                | its chat and embedding models                                       |
+| tactical.elastic.active                     | ES_ACTIVE                    | local                                      | which endpoint below is used                                        |
+| tactical.elastic.index-prefix               | ES_INDEX_PREFIX              | knowledge_core_                            | core index naming                                                   |
+| tactical.elastic.endpoints[0].url           | ES_URL                       | http://localhost:9200                      | first cluster                                                       |
+| tactical.elastic.endpoints[0].username      | ES_USERNAME                  | (blank)                                    | basic auth for that cluster                                         |
+| tactical.elastic.endpoints[0].password      | ES_PASSWORD                  | (blank)                                    | basic auth for that cluster                                         |
+| tactical.elastic.endpoints[1].url           | ES_URL_2                     | http://localhost:9201                      | second cluster                                                      |
+| tactical.search.default-top-k               | -                            | 10                                         | hits per search when k is not sent                                  |
+| tactical.search.max-top-k                   | -                            | 200                                        | hard ceiling on k                                                   |
+| tactical.search.wide-net-limit              | -                            | 10000                                      | documents pulled per ingest query                                   |
+| tactical.search.rrf-k                       | -                            | 60                                         | fusion constant                                                     |
+| tactical.rag.source-limit                   | -                            | 50                                         | sources handed to the model                                         |
+| tactical.rag.max-chars-per-source           | -                            | 2500                                       | characters read from each original                                  |
+| tactical.rag.max-sentences                  | -                            | 6                                          | sentences kept per source                                           |
+| tactical.security.enabled                   | SECURITY_ENABLED             | false                                      | require an API key on every /api call                               |
+| tactical.security.rate-limit-per-minute     | SECURITY_RATE_LIMIT          | 120                                        | calls a minute one key may make, 0 is no limit                      |
+| tactical.security.header                    | SECURITY_HEADER              | X-API-Key                                  | the header a key travels in                                         |
+| tactical.budget.mode                        | BUDGET_MODE                  | warn                                       | warn logs a spent cap, block refuses the call with 429              |
+| tactical.budget.daily-tokens                | BUDGET_DAILY_TOKENS          | 0                                          | tokens the active endpoint may spend a day, 0 is no cap             |
+| tactical.pipeline.schedule.tick-ms          | -                            | 30000                                      | how often the pipeline timer looks for due schedules                |
+| tactical.pipeline.schedule.initial-delay-ms | -                            | 30000                                      | wait before the timer first looks                                   |
+| tactical.personas.sample-file               | PERSONA_SAMPLE_FILE          | classpath:sample-data/personas-export.json | JSON imported at startup                                            |
+| tactical.personas.auto-import               | PERSONA_AUTO_IMPORT          | true                                       | load that file on boot                                              |
+| tactical.personas.default-persona           | PERSONA_DEFAULT              | (empty)                                    | persona used when a chat body names none                            |
+| tactical.ingest.batch-size                  | INGEST_BATCH_SIZE            | 10000                                      | records per bulk request on a file import                           |
+| tactical.ingest.auto.enabled                | INGEST_AUTO_ENABLED          | false                                      | switch for timed re-ingestion                                       |
+| tactical.ingest.auto.delay-ms               | INGEST_AUTO_DELAY_MS         | 900000                                     | pause between scheduled runs                                        |
+| tactical.ingest.auto.initial-delay-ms       | INGEST_AUTO_INITIAL_DELAY_MS | 60000                                      | wait before the first run                                           |
+| tactical.ingest.auto.core-name              | INGEST_AUTO_CORE             | scheduled                                  | core the schedule rebuilds                                          |
+| tactical.ingest.auto.embed                  | INGEST_AUTO_EMBED            | true                                       | embed the documents a timed run indexes                             |
+| tactical.ingest.auto.queries                | -                            | (empty)                                    | topics that core is built from                                      |
+| server.port                                 | SERVER_PORT                  | 8080                                       | HTTP port                                                           |
+| spring.servlet.multipart.max-file-size      | -                            | 2GB                                        | largest file POST /api/ingest/file takes (max-request-size matches) |
+| tactical.s3.default-profile                 | S3_DEFAULT_PROFILE           | default                                    | the profile a request lands on when it names none                   |
+| tactical.s3.max-objects                     | S3_MAX_OBJECTS               | 100                                        | ceiling on the objects one S3 call imports                          |
+| tactical.s3.profiles[0].id                  | -                            | default                                    | the profile name a request selects                                  |
+| tactical.s3.profiles[0].tenant              | S3_TENANT                    | default                                    | the tenant micro id every index of that profile is named with       |
+| tactical.s3.profiles[0].endpoint            | S3_ENDPOINT                  | http://localhost:9000                      | any S3-compatible host                                              |
+| tactical.s3.profiles[0].region              | S3_REGION                    | us-east-1                                  | the region the signature is scoped to                               |
+| tactical.s3.profiles[0].access-key          | S3_ACCESS_KEY                | minioadmin                                 | the key that reads the bucket                                       |
+| tactical.s3.profiles[0].secret-key          | S3_SECRET_KEY                | minioadmin                                 | the secret that signs the request                                   |
+| tactical.s3.profiles[0].bucket              | S3_BUCKET                    | documents                                  | the bucket that profile reads                                       |
+| tactical.s3.profiles[0].prefix              | S3_PREFIX                    | (empty)                                    | the key prefix a call imports when it names none                    |
+| tactical.s3.profiles[0].path-style          | S3_PATH_STYLE                | true                                       | true for MinIO and Ceph, false for AWS                              |
 
 A copy of the variables with their defaults is in .env.example.
 
@@ -488,21 +488,21 @@ into each request.
 
 The variables, all editable on the collection Variables tab:
 
-| Variable | Default | What it is |
-| --- | --- | --- |
-| baseUrl | http://localhost:8080 | the service |
-| core | verify | the core the ingest and core requests build and read |
-| coreIndex | knowledge_core_verify | that core as an index name |
-| query | microplastics in marine food webs and marine conservation | the topic every search, ingest and pipeline run uses |
-| persona | marine-biologist | the persona a chat turn is answered in |
-| llmEndpoint | openai | the endpoint 2 LLM endpoints defines and activates |
-| openaiKey | (empty) | the hosted token, never stored in the file |
-| conversationId | (empty) | the id a create-conversation request fills in from the conversation it just created |
-| jobId | (empty) | the id the ingest job submit prints |
-| pipelineId | hybrid-cited-answer | a seeded pipeline |
-| remoteUrl | https://example.com/data.json | the file 11 Ingestion > Import a url fetches |
-| s3Profile | default | the S3 profile a bucket import uses |
-| localFile | sample-data/quotes.csv | the file the multipart uploads post |
+| Variable       | Default                                                   | What it is                                                                          |
+| -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| baseUrl        | http://localhost:8080                                     | the service                                                                         |
+| core           | verify                                                    | the core the ingest and core requests build and read                                |
+| coreIndex      | knowledge_core_verify                                     | that core as an index name                                                          |
+| query          | microplastics in marine food webs and marine conservation | the topic every search, ingest and pipeline run uses                                |
+| persona        | marine-biologist                                          | the persona a chat turn is answered in                                              |
+| llmEndpoint    | openai                                                    | the endpoint 2 LLM endpoints defines and activates                                  |
+| openaiKey      | (empty)                                                   | the hosted token, never stored in the file                                          |
+| conversationId | (empty)                                                   | the id a create-conversation request fills in from the conversation it just created |
+| jobId          | (empty)                                                   | the id the ingest job submit prints                                                 |
+| pipelineId     | hybrid-cited-answer                                       | a seeded pipeline                                                                   |
+| remoteUrl      | https://example.com/data.json                             | the file 11 Ingestion > Import a url fetches                                        |
+| s3Profile      | default                                                   | the S3 profile a bucket import uses                                                 |
+| localFile      | sample-data/quotes.csv                                    | the file the multipart uploads post                                                 |
 
 A request whose description says it is destructive deletes something: the core, a persona, a
 conversation, a pipeline, an ingest job or an S3 profile. Every other request only reads or adds.
@@ -515,22 +515,22 @@ The API is complete, but a task needs two or three calls in the right order, wit
 first pasted into the second. scripts/tactical does that ordering once, and takes the shortest
 route the API offers for each task:
 
-| Command | What it does | Calls it saves |
-| --- | --- | --- |
-| scripts/tactical health | both dependencies, the core count, the persona count | - |
-| scripts/tactical cores | every core with its documents and its vectors | - |
-| scripts/tactical search "query" | one retrieval: --mode text, knn or hybrid, --k, --tags | - |
-| scripts/tactical ask "question" | retrieval and a cited answer | one request instead of a search whose hits are pasted into a synthesis |
-| scripts/tactical chat "prompt" | one chat turn: --persona | - |
-| scripts/tactical route "prompt" | the persona that should answer, and its answer | - |
-| scripts/tactical pipeline list | the stored pipelines | - |
-| scripts/tactical pipeline run id [query] | the whole multi-step run | one request for every step of the run |
-| scripts/tactical ingest "topic" | build a core, synchronously | no job to poll |
-| scripts/tactical export core | the whole index as NDJSON | pages of /api/scroll, so the 10,000 document export cap never applies |
-| scripts/tactical usage | the counters, the per-model split and the daily budget | - |
-| scripts/tactical keys | every key with its rate and its spend | - |
-| scripts/tactical keys new name | create a key: --per-minute | - |
-| scripts/tactical personas | the registry | - |
+| Command                                  | What it does                                           | Calls it saves                                                         |
+| ---------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------- |
+| scripts/tactical health                  | both dependencies, the core count, the persona count   | -                                                                      |
+| scripts/tactical cores                   | every core with its documents and its vectors          | -                                                                      |
+| scripts/tactical search "query"          | one retrieval: --mode text, knn or hybrid, --k, --tags | -                                                                      |
+| scripts/tactical ask "question"          | retrieval and a cited answer                           | one request instead of a search whose hits are pasted into a synthesis |
+| scripts/tactical chat "prompt"           | one chat turn: --persona                               | -                                                                      |
+| scripts/tactical route "prompt"          | the persona that should answer, and its answer         | -                                                                      |
+| scripts/tactical pipeline list           | the stored pipelines                                   | -                                                                      |
+| scripts/tactical pipeline run id [query] | the whole multi-step run                               | one request for every step of the run                                  |
+| scripts/tactical ingest "topic"          | build a core, synchronously                            | no job to poll                                                         |
+| scripts/tactical export core             | the whole index as NDJSON                              | pages of /api/scroll, so the 10,000 document export cap never applies  |
+| scripts/tactical usage                   | the counters, the per-model split and the daily budget | -                                                                      |
+| scripts/tactical keys                    | every key with its rate and its spend                  | -                                                                      |
+| scripts/tactical keys new name           | create a key: --per-minute                             | -                                                                      |
+| scripts/tactical personas                | the registry                                           | -                                                                      |
 
 Configure it once, in your shell or in ~/.bashrc:
 
@@ -582,97 +582,97 @@ and the finished pair is then stored by POST /api/chat/conversation with reply=f
 is kept without a second model call. The page is a single HTML document with no build step, so it
 ships inside the jar as it is.
 
-| Method | Path | Body | Returns |
-| --- | --- | --- | --- |
-| GET | / | - | the API documentation page: every endpoint as one HTML table, each row with a TEST link that sends the request from the page and prints the answer beside it, and the Live telemetry panel that subscribes to /ws/telemetry and shows each completed model call as it arrives |
-| GET | /chat | - | the chat page: one endpoint selector, a picker over the stored conversations and a new button, every turn stored by POST /api/chat/conversation |
-| GET | /api/help | optional core and query | every scripted call as one copy-paste curl command |
-| GET | /api/health | - | ollama and elasticsearch reachability, core count, persona count |
-| GET | /api/models | - | the model ids the host serves |
-| GET | /api/llm/endpoints | - | the active id, and every endpoint: id, label, baseUrl, both model names, whether a token is set, active |
-| POST | /api/llm/endpoints | id (or label), baseUrl, chatModel, embeddingModel, apiKey, optional active | the stored endpoint, its token reported as set |
-| POST | /api/llm/endpoints/{id}/activate | - | the endpoint every model call now goes to |
-| DELETE | /api/llm/endpoints/{id} | - | the id that was removed and the new active one; the last entry cannot go |
-| POST | /api/llm/embeddings/benchmark | optional text, runs, models, activate | every model of the index whose id carries "embed" plus each endpoint's configured model timed on one probe, fastest first, with the winner, the same rows as a plain-text table, and the endpoint activated when activate is true |
-| GET | /api/llm/usage | query: limit | the model calls the API made with their user prompts, the input and output tokens over all of them, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint |
-| GET | /api/keys | - | whether a key is required, the header it travels in, and every key with its rate, its calls and its tokens |
-| POST | /api/keys | name, optional perMinute | the created key, its secret shown once, and the header to send it in |
-| DELETE | /api/keys/{id} | - | the id that was removed and how many keys are left |
-| GET | /api/telemetry | query: limit | the newest usage records as an OpenAI-style list (object, data, totals, models, has_more), the live subscriber count and the subscription path |
-| WS | /ws/telemetry | - | a subscription: one telemetry.event frame per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object |
-| GET | /api/personas | - | id, name, directive and source of every imported persona |
-| GET | /api/personas/{id} | - | one persona by id or name, 404 when unknown |
-| POST | /api/personas | name, instructions, optional description, tone, category, icon, expertise_areas, tags | the stored persona, with the directive built from it |
-| POST | /api/personas/import | optional path (classpath: or absolute) | total, created, skipped, log, and every persona written to knowledge_personas with a vector from its expertise areas and tags |
-| DELETE | /api/personas/{id} | - | the id that was removed |
-| POST | /api/personas/route | prompt, optional model | the persona id that should answer, chosen by vector similarity to the persona index, why, the two runners-up, the answer itself, model, timeMs |
-| POST | /api/solution | task, optional style (balanced, concise, detailed, technical, creative - the enhancement, not a translation), top and model | the task, its enhancement, expertise_areas ranked across the registry, the personas behind them, the solution, its ten point agenda and tookMs - the run trace is not returned |
-| POST | /api/chat | prompt or messages, optional model, optional persona | answer, model, persona, timeMs |
-| POST | /api/chat/stream | prompt or messages, optional persona | SSE frames: delta, then done with tokens and persona |
-| POST | /api/chat/conversation | optional metadata, messages (items is accepted too), persona, model, reply | the created conversation with persona, persona_name, persona_reason, model, and the answer appended as the last turn; the persona instructions element is the system message of that answer |
-| GET | /api/chat/conversation | query: limit | object list, data, first_id, last_id, has_more |
-| GET | /api/chat/conversation/{id} | - | one conversation, 404 in the OpenAI error envelope |
-| POST | /api/chat/conversation/{id} | optional metadata, messages, persona, model, reply | the conversation, with the turns the body carried appended to the stored thread and a new user turn answered in the voice already recorded |
-| DELETE | /api/chat/conversation/{id} | - | id, object conversation.deleted, deleted true |
-| POST | /api/text/transform | text, mode (correct, translate, improve, variation), optional focus, target, tone, count, audience, format, keywords, model | mode, focus, the transformed text, alternatives, notes, model, timeMs |
-| GET | /api/text/modes | - | the four modes, what each does, whether it needs a target language, its default pass and every named pass it carries |
-| POST | /api/prompt/enhance | prompt, optional style (balanced, concise, detailed, technical, creative), audience, model | the rewritten prompt, what was added, style, model, timeMs |
-| POST | /api/prompt/expand | prompt, optional audience and model | the expanded prompt as a complete brief, what was added, style "expanded", model, timeMs |
-| GET | /api/prompt/styles | - | the five rewrite styles and what each one changes |
-| POST | /api/search | query, mode, k, cores, tags | hits, total, tookMs, scopeNote |
-| POST | /api/search/tags | cores | tag and count pairs |
-| POST | /api/search/summary | query, hits, optional limit and model | summary, model, results, tookMs |
-| POST | /api/search/keywords | query, known, hits, optional limit and model | keywords (term, why), model |
-| GET | /api/cores | - | index, label, documents, hasVectors, dims |
-| GET | /api/cores/{name}/mapping | - | the vector field, or 404 |
-| POST | /api/cores/{name}/mapping | - | adds the vector field, reports the accepted form |
-| DELETE | /api/cores/{name} | - | deletes the core index |
-| POST | /api/scroll | index, optional query or esQuery, size, ttl | scroll_id, the first page, returned, total, hasMore, done |
-| POST | /api/scroll/next | scrollId, optional ttl | the next page of the open cursor |
-| POST | /api/scroll/clear | scrollId | the id that was released, and whether the cluster still had it |
-| GET | /api/prompts | - | index, count and every stored prompt: id, name, description, category, tags, its version count, the active one and a preview of it |
-| GET | /api/prompts/{id} | - | one prompt with every revision it ever had, 404 when unknown |
-| POST | /api/prompts | name (or id), content, optional description, category, tags, note | the stored prompt with its first version; 409 when the id already exists |
-| PUT | /api/prompts/{id} | any of name, description, category, tags | the updated prompt, its versions untouched |
-| DELETE | /api/prompts/{id} | - | the id that was removed, every revision with it |
-| GET | /api/prompts/{id}/versions | - | every revision, newest first, each with its text, its note and the second it was added |
-| POST | /api/prompts/{id}/versions | content, optional note and activate | the new version number, the active one and how many there are now |
-| GET | /api/prompts/{id}/versions/{version} | - | one revision by its number, 404 when the prompt has no such version |
-| GET | /api/prompts/{id}/active | - | the revision a caller uses when it names none: the active one, its text included |
-| POST | /api/prompts/{id}/activate | version | the prompt pointed back at that revision, without writing to the history |
-| POST | /api/ingest | queries, coreName, expandQueries, embed, resultLimit, skipSingleTag | log lines, indexed, failed, vectors |
-| POST | /api/ingest/file | multipart file, optional index, mode, array, include, exclude, flatten, idField, idMode, mapping, recreate, append, dryRun | importId, index, documents, indexed, failed, mapping, settings, samples, warnings, failures, provenance, log |
-| POST | /api/ingest/http | url, plus every file ingest option; stream=false for one JSON object | SSE frames (fetch, download, read, done with the import result) or the result with source, url, filename, contentType and bytes |
-| GET | /api/ingest/imports | optional limit | imports, count |
-| GET | /api/ingest/log | optional limit | index, count, log: every successful ingest with its request and its summary |
-| POST | /api/ingest/s3 | profile, prefix, keys, limit, plus every file ingest option; stream=false for one JSON object | SSE frames (profile, fetch, indexed, done) or the totals: profile, tenant, objects, documents, indexed, failed, indices, results, errors, log |
-| GET | /api/ingest/s3/profiles | - | default and every configured profile: id, tenant, endpoint, region, bucket, prefix, pathStyle |
-| POST | /api/ingest/s3/profiles | id, tenant, endpoint, region, accessKey, secretKey, bucket, prefix, pathStyle | the stored profile, credentials left out |
-| DELETE | /api/ingest/s3/profiles/{id} | - | the id that was removed; the last profile cannot go |
-| POST | /api/rag/synthesize | query, hits, optional limit | answer, sources, note |
-| POST | /api/rag/chat | query, mode, k, cores, persona, model, limit | answer, sources, hits, persona, model, note, tookMs |
-| POST | /api/ingest/jobs | queries, coreName, embed, expandQueries | 202 with the job: id, status, counts, log |
-| GET | /api/ingest/jobs | - | every job, newest first |
-| GET | /api/ingest/jobs/{id} | - | one job, 404 when the id is unknown |
-| DELETE | /api/ingest/jobs/{id} | - | cancels the job and reports the state it ended in |
-| GET | /api/export/cores/{name} | query: format (ndjson or csv), limit | the core as a downloadable file |
-| GET | /api/reports/overview | - | cores, documents, vectors, personas and ingest totals |
-| POST | /api/samples/import | optional index | index, total, indexed, failed, log |
-| POST | /api/samples/import-quotes | optional index | the same shape, for sample-data/quotes.csv |
-| GET | /api/pipeline | - | index, count and every stored pipeline, newest change first |
-| GET | /api/pipeline/components | - | step types, placeholders and every component, each with the endpoint it mirrors |
-| POST | /api/pipeline/seed | optional replace | created, updated, skipped and the ids of the samples |
-| GET | /api/pipeline/{id} | - | one pipeline, the whole JSON definition, 404 when unknown |
-| POST | /api/pipeline | name (or id), description, tags, steps | the stored pipeline |
-| PUT | /api/pipeline/{id} | any of name, description, tags, steps, persona, model | the updated pipeline |
-| DELETE | /api/pipeline/{id} | - | the id that was removed |
-| POST | /api/pipeline/{id}/steps | component (a key from the component list) or endpoint, params, optional id | the pipeline and the step ids that were added |
-| DELETE | /api/pipeline/{id}/steps/{stepId} | - | the pipeline without that step |
-| POST | /api/pipeline/{id}/run | query, optional model and persona | ok, every step with its output and ms, the result of the last step, tookMs |
-| POST | /api/pipeline/{id}/schedule | enabled, everyMs, query, optional model and persona | the schedule as it is stored on the pipeline document, with its next slot |
-| DELETE | /api/pipeline/{id}/schedule | - | the pipeline id with enabled false; the runs it made stay |
-| GET | /api/pipeline/{id}/runs | query: limit | that pipeline's runs, newest first, each with the diff against the run before it |
-| GET | /api/pipeline/runs | query: limit | the newest runs of every pipeline, newest first |
+| Method | Path                                 | Body                                                                                                                        | Returns                                                                                                                                                                                                                                                                       |
+| ------ | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | /                                    | -                                                                                                                           | the API documentation page: every endpoint as one HTML table, each row with a TEST link that sends the request from the page and prints the answer beside it, and the Live telemetry panel that subscribes to /ws/telemetry and shows each completed model call as it arrives |
+| GET    | /chat                                | -                                                                                                                           | the chat page: one endpoint selector, a picker over the stored conversations and a new button, every turn stored by POST /api/chat/conversation                                                                                                                               |
+| GET    | /api/help                            | optional core and query                                                                                                     | every scripted call as one copy-paste curl command                                                                                                                                                                                                                            |
+| GET    | /api/health                          | -                                                                                                                           | ollama and elasticsearch reachability, core count, persona count                                                                                                                                                                                                              |
+| GET    | /api/models                          | -                                                                                                                           | the model ids the host serves                                                                                                                                                                                                                                                 |
+| GET    | /api/llm/endpoints                   | -                                                                                                                           | the active id, and every endpoint: id, label, baseUrl, both model names, whether a token is set, active                                                                                                                                                                       |
+| POST   | /api/llm/endpoints                   | id (or label), baseUrl, chatModel, embeddingModel, apiKey, optional active                                                  | the stored endpoint, its token reported as set                                                                                                                                                                                                                                |
+| POST   | /api/llm/endpoints/{id}/activate     | -                                                                                                                           | the endpoint every model call now goes to                                                                                                                                                                                                                                     |
+| DELETE | /api/llm/endpoints/{id}              | -                                                                                                                           | the id that was removed and the new active one; the last entry cannot go                                                                                                                                                                                                      |
+| POST   | /api/llm/embeddings/benchmark        | optional text, runs, models, activate                                                                                       | every model of the index whose id carries "embed" plus each endpoint's configured model timed on one probe, fastest first, with the winner, the same rows as a plain-text table, and the endpoint activated when activate is true                                             |
+| GET    | /api/llm/usage                       | query: limit                                                                                                                | the model calls the API made with their user prompts, the input and output tokens over all of them, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint                                                                              |
+| GET    | /api/keys                            | -                                                                                                                           | whether a key is required, the header it travels in, and every key with its rate, its calls and its tokens                                                                                                                                                                    |
+| POST   | /api/keys                            | name, optional perMinute                                                                                                    | the created key, its secret shown once, and the header to send it in                                                                                                                                                                                                          |
+| DELETE | /api/keys/{id}                       | -                                                                                                                           | the id that was removed and how many keys are left                                                                                                                                                                                                                            |
+| GET    | /api/telemetry                       | query: limit                                                                                                                | the newest usage records as an OpenAI-style list (object, data, totals, models, has_more), the live subscriber count and the subscription path                                                                                                                                |
+| WS     | /ws/telemetry                        | -                                                                                                                           | a subscription: one telemetry.event frame per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object                                                                                                                                |
+| GET    | /api/personas                        | -                                                                                                                           | id, name, directive and source of every imported persona                                                                                                                                                                                                                      |
+| GET    | /api/personas/{id}                   | -                                                                                                                           | one persona by id or name, 404 when unknown                                                                                                                                                                                                                                   |
+| POST   | /api/personas                        | name, instructions, optional description, tone, category, icon, expertise_areas, tags                                       | the stored persona, with the directive built from it                                                                                                                                                                                                                          |
+| POST   | /api/personas/import                 | optional path (classpath: or absolute)                                                                                      | total, created, skipped, log, and every persona written to knowledge_personas with a vector from its expertise areas and tags                                                                                                                                                 |
+| DELETE | /api/personas/{id}                   | -                                                                                                                           | the id that was removed                                                                                                                                                                                                                                                       |
+| POST   | /api/personas/route                  | prompt, optional model                                                                                                      | the persona id that should answer, chosen by vector similarity to the persona index, why, the two runners-up, the answer itself, model, timeMs                                                                                                                                |
+| POST   | /api/solution                        | task, optional style (balanced, concise, detailed, technical, creative - the enhancement, not a translation), top and model | the task, its enhancement, expertise_areas ranked across the registry, the personas behind them, the solution, its ten point agenda and tookMs - the run trace is not returned                                                                                                |
+| POST   | /api/chat                            | prompt or messages, optional model, optional persona                                                                        | answer, model, persona, timeMs                                                                                                                                                                                                                                                |
+| POST   | /api/chat/stream                     | prompt or messages, optional persona                                                                                        | SSE frames: delta, then done with tokens and persona                                                                                                                                                                                                                          |
+| POST   | /api/chat/conversation               | optional metadata, messages (items is accepted too), persona, model, reply                                                  | the created conversation with persona, persona_name, persona_reason, model, and the answer appended as the last turn; the persona instructions element is the system message of that answer                                                                                   |
+| GET    | /api/chat/conversation               | query: limit                                                                                                                | object list, data, first_id, last_id, has_more                                                                                                                                                                                                                                |
+| GET    | /api/chat/conversation/{id}          | -                                                                                                                           | one conversation, 404 in the OpenAI error envelope                                                                                                                                                                                                                            |
+| POST   | /api/chat/conversation/{id}          | optional metadata, messages, persona, model, reply                                                                          | the conversation, with the turns the body carried appended to the stored thread and a new user turn answered in the voice already recorded                                                                                                                                    |
+| DELETE | /api/chat/conversation/{id}          | -                                                                                                                           | id, object conversation.deleted, deleted true                                                                                                                                                                                                                                 |
+| POST   | /api/text/transform                  | text, mode (correct, translate, improve, variation), optional focus, target, tone, count, audience, format, keywords, model | mode, focus, the transformed text, alternatives, notes, model, timeMs                                                                                                                                                                                                         |
+| GET    | /api/text/modes                      | -                                                                                                                           | the four modes, what each does, whether it needs a target language, its default pass and every named pass it carries                                                                                                                                                          |
+| POST   | /api/prompt/enhance                  | prompt, optional style (balanced, concise, detailed, technical, creative), audience, model                                  | the rewritten prompt, what was added, style, model, timeMs                                                                                                                                                                                                                    |
+| POST   | /api/prompt/expand                   | prompt, optional audience and model                                                                                         | the expanded prompt as a complete brief, what was added, style "expanded", model, timeMs                                                                                                                                                                                      |
+| GET    | /api/prompt/styles                   | -                                                                                                                           | the five rewrite styles and what each one changes                                                                                                                                                                                                                             |
+| POST   | /api/search                          | query, mode, k, cores, tags                                                                                                 | hits, total, tookMs, scopeNote                                                                                                                                                                                                                                                |
+| POST   | /api/search/tags                     | cores                                                                                                                       | tag and count pairs                                                                                                                                                                                                                                                           |
+| POST   | /api/search/summary                  | query, hits, optional limit and model                                                                                       | summary, model, results, tookMs                                                                                                                                                                                                                                               |
+| POST   | /api/search/keywords                 | query, known, hits, optional limit and model                                                                                | keywords (term, why), model                                                                                                                                                                                                                                                   |
+| GET    | /api/cores                           | -                                                                                                                           | index, label, documents, hasVectors, dims                                                                                                                                                                                                                                     |
+| GET    | /api/cores/{name}/mapping            | -                                                                                                                           | the vector field, or 404                                                                                                                                                                                                                                                      |
+| POST   | /api/cores/{name}/mapping            | -                                                                                                                           | adds the vector field, reports the accepted form                                                                                                                                                                                                                              |
+| DELETE | /api/cores/{name}                    | -                                                                                                                           | deletes the core index                                                                                                                                                                                                                                                        |
+| POST   | /api/scroll                          | index, optional query or esQuery, size, ttl                                                                                 | scroll_id, the first page, returned, total, hasMore, done                                                                                                                                                                                                                     |
+| POST   | /api/scroll/next                     | scrollId, optional ttl                                                                                                      | the next page of the open cursor                                                                                                                                                                                                                                              |
+| POST   | /api/scroll/clear                    | scrollId                                                                                                                    | the id that was released, and whether the cluster still had it                                                                                                                                                                                                                |
+| GET    | /api/prompts                         | -                                                                                                                           | index, count and every stored prompt: id, name, description, category, tags, its version count, the active one and a preview of it                                                                                                                                            |
+| GET    | /api/prompts/{id}                    | -                                                                                                                           | one prompt with every revision it ever had, 404 when unknown                                                                                                                                                                                                                  |
+| POST   | /api/prompts                         | name (or id), content, optional description, category, tags, note                                                           | the stored prompt with its first version; 409 when the id already exists                                                                                                                                                                                                      |
+| PUT    | /api/prompts/{id}                    | any of name, description, category, tags                                                                                    | the updated prompt, its versions untouched                                                                                                                                                                                                                                    |
+| DELETE | /api/prompts/{id}                    | -                                                                                                                           | the id that was removed, every revision with it                                                                                                                                                                                                                               |
+| GET    | /api/prompts/{id}/versions           | -                                                                                                                           | every revision, newest first, each with its text, its note and the second it was added                                                                                                                                                                                        |
+| POST   | /api/prompts/{id}/versions           | content, optional note and activate                                                                                         | the new version number, the active one and how many there are now                                                                                                                                                                                                             |
+| GET    | /api/prompts/{id}/versions/{version} | -                                                                                                                           | one revision by its number, 404 when the prompt has no such version                                                                                                                                                                                                           |
+| GET    | /api/prompts/{id}/active             | -                                                                                                                           | the revision a caller uses when it names none: the active one, its text included                                                                                                                                                                                              |
+| POST   | /api/prompts/{id}/activate           | version                                                                                                                     | the prompt pointed back at that revision, without writing to the history                                                                                                                                                                                                      |
+| POST   | /api/ingest                          | queries, coreName, expandQueries, embed, resultLimit, skipSingleTag                                                         | log lines, indexed, failed, vectors                                                                                                                                                                                                                                           |
+| POST   | /api/ingest/file                     | multipart file, optional index, mode, array, include, exclude, flatten, idField, idMode, mapping, recreate, append, dryRun  | importId, index, documents, indexed, failed, mapping, settings, samples, warnings, failures, provenance, log                                                                                                                                                                  |
+| POST   | /api/ingest/http                     | url, plus every file ingest option; stream=false for one JSON object                                                        | SSE frames (fetch, download, read, done with the import result) or the result with source, url, filename, contentType and bytes                                                                                                                                               |
+| GET    | /api/ingest/imports                  | optional limit                                                                                                              | imports, count                                                                                                                                                                                                                                                                |
+| GET    | /api/ingest/log                      | optional limit                                                                                                              | index, count, log: every successful ingest with its request and its summary                                                                                                                                                                                                   |
+| POST   | /api/ingest/s3                       | profile, prefix, keys, limit, plus every file ingest option; stream=false for one JSON object                               | SSE frames (profile, fetch, indexed, done) or the totals: profile, tenant, objects, documents, indexed, failed, indices, results, errors, log                                                                                                                                 |
+| GET    | /api/ingest/s3/profiles              | -                                                                                                                           | default and every configured profile: id, tenant, endpoint, region, bucket, prefix, pathStyle                                                                                                                                                                                 |
+| POST   | /api/ingest/s3/profiles              | id, tenant, endpoint, region, accessKey, secretKey, bucket, prefix, pathStyle                                               | the stored profile, credentials left out                                                                                                                                                                                                                                      |
+| DELETE | /api/ingest/s3/profiles/{id}         | -                                                                                                                           | the id that was removed; the last profile cannot go                                                                                                                                                                                                                           |
+| POST   | /api/rag/synthesize                  | query, hits, optional limit                                                                                                 | answer, sources, note                                                                                                                                                                                                                                                         |
+| POST   | /api/rag/chat                        | query, mode, k, cores, persona, model, limit                                                                                | answer, sources, hits, persona, model, note, tookMs                                                                                                                                                                                                                           |
+| POST   | /api/ingest/jobs                     | queries, coreName, embed, expandQueries                                                                                     | 202 with the job: id, status, counts, log                                                                                                                                                                                                                                     |
+| GET    | /api/ingest/jobs                     | -                                                                                                                           | every job, newest first                                                                                                                                                                                                                                                       |
+| GET    | /api/ingest/jobs/{id}                | -                                                                                                                           | one job, 404 when the id is unknown                                                                                                                                                                                                                                           |
+| DELETE | /api/ingest/jobs/{id}                | -                                                                                                                           | cancels the job and reports the state it ended in                                                                                                                                                                                                                             |
+| GET    | /api/export/cores/{name}             | query: format (ndjson or csv), limit                                                                                        | the core as a downloadable file                                                                                                                                                                                                                                               |
+| GET    | /api/reports/overview                | -                                                                                                                           | cores, documents, vectors, personas and ingest totals                                                                                                                                                                                                                         |
+| POST   | /api/samples/import                  | optional index                                                                                                              | index, total, indexed, failed, log                                                                                                                                                                                                                                            |
+| POST   | /api/samples/import-quotes           | optional index                                                                                                              | the same shape, for sample-data/quotes.csv                                                                                                                                                                                                                                    |
+| GET    | /api/pipeline                        | -                                                                                                                           | index, count and every stored pipeline, newest change first                                                                                                                                                                                                                   |
+| GET    | /api/pipeline/components             | -                                                                                                                           | step types, placeholders and every component, each with the endpoint it mirrors                                                                                                                                                                                               |
+| POST   | /api/pipeline/seed                   | optional replace                                                                                                            | created, updated, skipped and the ids of the samples                                                                                                                                                                                                                          |
+| GET    | /api/pipeline/{id}                   | -                                                                                                                           | one pipeline, the whole JSON definition, 404 when unknown                                                                                                                                                                                                                     |
+| POST   | /api/pipeline                        | name (or id), description, tags, steps                                                                                      | the stored pipeline                                                                                                                                                                                                                                                           |
+| PUT    | /api/pipeline/{id}                   | any of name, description, tags, steps, persona, model                                                                       | the updated pipeline                                                                                                                                                                                                                                                          |
+| DELETE | /api/pipeline/{id}                   | -                                                                                                                           | the id that was removed                                                                                                                                                                                                                                                       |
+| POST   | /api/pipeline/{id}/steps             | component (a key from the component list) or endpoint, params, optional id                                                  | the pipeline and the step ids that were added                                                                                                                                                                                                                                 |
+| DELETE | /api/pipeline/{id}/steps/{stepId}    | -                                                                                                                           | the pipeline without that step                                                                                                                                                                                                                                                |
+| POST   | /api/pipeline/{id}/run               | query, optional model and persona                                                                                           | ok, every step with its output and ms, the result of the last step, tookMs                                                                                                                                                                                                    |
+| POST   | /api/pipeline/{id}/schedule          | enabled, everyMs, query, optional model and persona                                                                         | the schedule as it is stored on the pipeline document, with its next slot                                                                                                                                                                                                     |
+| DELETE | /api/pipeline/{id}/schedule          | -                                                                                                                           | the pipeline id with enabled false; the runs it made stay                                                                                                                                                                                                                     |
+| GET    | /api/pipeline/{id}/runs              | query: limit                                                                                                                | that pipeline's runs, newest first, each with the diff against the run before it                                                                                                                                                                                              |
+| GET    | /api/pipeline/runs                   | query: limit                                                                                                                | the newest runs of every pipeline, newest first                                                                                                                                                                                                                               |
 
 ### Switch the model host
 
@@ -946,12 +946,12 @@ call can be as narrow as a bias check or as broad as a rewrite. GET /api/text/mo
 with their passes, the default of each and the field a pass needs, so a client builds its menu from
 the service.
 
-| Mode | Default pass | The passes it carries |
-| --- | --- | --- |
-| correct | grammar | grammar (Spelling & Grammar Fix), consistency (Fact-Checking & Consistency), format (Formatting & Capitalization), clarity (Clarity & Ambiguity Removal), bias (Bias & Inclusivity Check) |
-| translate | direct | direct (Direct / Literal Translation), transcreation (Transcreation) - both need target |
-| improve | concise | concise (Conciseness & Summarization), expand (Expansion & Elaboration), flow (Flow & Readability Optimization), vocabulary (Vocabulary & Impact Enhancement), seo (SEO & Keyword Integration, needs keywords) |
-| variation | tone | tone (Tone & Voice Shifting), audience (Audience Adaptation, needs audience), format (Format Conversion, needs format), hooks (Paraphrasing & A/B Hook Generation) |
+| Mode      | Default pass | The passes it carries                                                                                                                                                                                          |
+| --------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| correct   | grammar      | grammar (Spelling & Grammar Fix), consistency (Fact-Checking & Consistency), format (Formatting & Capitalization), clarity (Clarity & Ambiguity Removal), bias (Bias & Inclusivity Check)                      |
+| translate | direct       | direct (Direct / Literal Translation), transcreation (Transcreation) - both need target                                                                                                                        |
+| improve   | concise      | concise (Conciseness & Summarization), expand (Expansion & Elaboration), flow (Flow & Readability Optimization), vocabulary (Vocabulary & Impact Enhancement), seo (SEO & Keyword Integration, needs keywords) |
+| variation | tone         | tone (Tone & Voice Shifting), audience (Audience Adaptation, needs audience), format (Format Conversion, needs format), hooks (Paraphrasing & A/B Hook Generation)                                             |
 
     # a named pass inside a mode: the bias check, then the SEO pass
     curl -s -X POST http://localhost:8080/api/text/transform -H "Content-Type: application/json" \
@@ -1087,12 +1087,12 @@ returned, so the answer is the solution and nothing else.
       -H "Content-Type: application/json" \
       -d '{"task":"design a monitoring plan for microplastic concentrations inside a marine protected area","style":"detailed","top":5}'
 
-| Body field | Default | What it does |
-| --- | --- | --- |
-| task | required | the task to solve; a blank one is refused with 400 |
-| style | balanced | how the task is sharpened before it is solved: balanced, concise, detailed, technical or creative. It changes the enhancement, never the language of the answer |
-| top | 5 | how many expertise areas to rank, capped at 20 |
-| model | the configured chat model | the model every step of the run uses |
+| Body field | Default                   | What it does                                                                                                                                                    |
+| ---------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| task       | required                  | the task to solve; a blank one is refused with 400                                                                                                              |
+| style      | balanced                  | how the task is sharpened before it is solved: balanced, concise, detailed, technical or creative. It changes the enhancement, never the language of the answer |
+| top        | 5                         | how many expertise areas to rank, capped at 20                                                                                                                  |
+| model      | the configured chat model | the model every step of the run uses                                                                                                                            |
 
 style is the same five the prompt endpoint publishes, and it is passed straight to the enhance
 step, so it decides how far the task is expanded: balanced keeps it about the length it came in,
@@ -1135,11 +1135,11 @@ route can be rebuilt and run through /api/pipeline step for step.
 
 The project ships three files in sample-data, and scripts/import-samples.sh loads all of them:
 
-| File | Loaded by | Becomes |
-| --- | --- | --- |
-| sample-data/documents.ndjson | POST /api/samples/import | 27 source documents, one per line: oceanography, microplastics and marine conservation, then malware, strategy and risk |
-| sample-data/quotes.csv | POST /api/samples/import-quotes | 36,937 quotes as source documents: the quote as snippet and content, the author as title, the row tags as tags |
-| sample-data/personas-export.json | PERSONA_SAMPLE_FILE at startup | 415 personas, so a route or a chat turn can name any of them |
+| File                             | Loaded by                       | Becomes                                                                                                                 |
+| -------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| sample-data/documents.ndjson     | POST /api/samples/import        | 27 source documents, one per line: oceanography, microplastics and marine conservation, then malware, strategy and risk |
+| sample-data/quotes.csv           | POST /api/samples/import-quotes | 36,937 quotes as source documents: the quote as snippet and content, the author as title, the row tags as tags          |
+| sample-data/personas-export.json | PERSONA_SAMPLE_FILE at startup  | 415 personas, so a route or a chat turn can name any of them                                                            |
 
     scripts/import-samples.sh                              # http://localhost:8080, default indexes
     scripts/import-samples.sh http://host:8080 my_source   # a named source index for the documents
@@ -1247,24 +1247,24 @@ unique per upload and the same file posted twice never overwrites the first impo
 
     curl -s -X POST http://localhost:8080/api/ingest/file -F "file=@notes.txt"
 
-| Parameter | Default | What it does |
-| --- | --- | --- |
-| index | file stem + stamp | index name, prefixed with knowledge_file_ |
-| mode | auto | auto, blocks, lines, file |
-| array | the best array | dotted path of the array to index |
-| include | every field | comma-separated fields to keep, a trailing * matches a prefix |
-| exclude | none | comma-separated fields to drop |
-| flatten | false | nested objects become dotted field names |
-| idField | none | field whose value becomes the document id |
-| idMode | replace | replace, or create to reject an id that already exists |
-| mapping | inferred | JSON field definitions and/or index settings |
-| recreate | true | delete an existing index of the same name first |
-| append | false | add to an index that already exists: its documents are kept and its mapping is extended with any new field; recreate is ignored |
-| dryRun | false | stop after the mapping and report what would happen |
-| embed | none | comma-separated fields the vector is built from; naming them turns embedding on, and an empty list means the whole record |
-| densevector | embedding | the field the vector is stored in, added to every document before it is stored |
-| vector | none | the older switch: embed stores a dense vector per record |
-| source | whole record | the older name for the fields the embedded text is read from |
+| Parameter   | Default           | What it does                                                                                                                    |
+| ----------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| index       | file stem + stamp | index name, prefixed with knowledge_file_                                                                                       |
+| mode        | auto              | auto, blocks, lines, file                                                                                                       |
+| array       | the best array    | dotted path of the array to index                                                                                               |
+| include     | every field       | comma-separated fields to keep, a trailing * matches a prefix                                                                   |
+| exclude     | none              | comma-separated fields to drop                                                                                                  |
+| flatten     | false             | nested objects become dotted field names                                                                                        |
+| idField     | none              | field whose value becomes the document id                                                                                       |
+| idMode      | replace           | replace, or create to reject an id that already exists                                                                          |
+| mapping     | inferred          | JSON field definitions and/or index settings                                                                                    |
+| recreate    | true              | delete an existing index of the same name first                                                                                 |
+| append      | false             | add to an index that already exists: its documents are kept and its mapping is extended with any new field; recreate is ignored |
+| dryRun      | false             | stop after the mapping and report what would happen                                                                             |
+| embed       | none              | comma-separated fields the vector is built from; naming them turns embedding on, and an empty list means the whole record       |
+| densevector | embedding         | the field the vector is stored in, added to every document before it is stored                                                  |
+| vector      | none              | the older switch: embed stores a dense vector per record                                                                        |
+| source      | whole record      | the older name for the fields the embedded text is read from                                                                    |
 
     # only the records array of an export, without the wrapper's own fields
     curl -s -X POST "http://localhost:8080/api/ingest/file?array=payload.items&index=orders" \
@@ -1550,37 +1550,37 @@ task and the JSON answer shapes through their paces.
 Every start adds the ones that are missing, and
 POST /api/pipeline/seed writes them on demand:
 
-| Id | Steps | What it answers |
-| --- | --- | --- |
-| hybrid-cited-answer | hybrid search, cited answer | the shortest useful pipeline: one search, one answer citing its sources |
-| bm25-brief | BM25 search, llm | a written brief over the six keyword hits |
-| semantic-keywords | kNN search, llm (json) | the five terms a reader should try next |
-| tag-drilldown | tag scoped search, cited answer | an answer from inside one tag path |
-| tag-landscape | tag counts, hybrid search, llm | the themes in the hits and the gap the tags leave open |
-| full-spectrum | BM25, hybrid, cited answer | both retrievers, one cited answer over the hybrid list |
-| tags-only | tag counts | the tag counts of every core in scope: one step, no search, no model call |
-| retrieval-only | BM25, kNN | the two lists side by side without a completion, to compare retrievers |
-| wide-cited-answer | hybrid (k 25), cited answer | a wide net, answered from the twelve best sources |
-| single-hit-brief | kNN (k 1), llm | a brief on one hit alone: the smallest model call worth making |
-| tag-scoped-answer | tag counts, tag scoped kNN, cited answer | an answer from inside one tag path, counts first |
-| comparison-table | hybrid, llm (json) | a JSON table of where the sources agree and differ |
-| evidence-json | BM25 (k 12), llm (json) | each claim with the hit number it came from, as JSON |
-| executive-summary | hybrid (k 15), llm | three sentences of findings, then one next action |
-| question-set | kNN, llm (json) | five questions these sources can already answer, as JSON |
-| full-audit | BM25, kNN, hybrid, cited answer | every retriever in one four step run |
-| embedding-benchmark | embedding benchmark | every embedding model of the LLM endpoint index timed on one probe: the fastest first |
-| reranked-cited-answer | hybrid (k 20), rerank (8), cited answer | a wide net reordered on the query's own terms, then a cited answer over the best eight |
-| reranked-brief | BM25 (k 25), rerank (6), llm | a wide keyword net reordered, then a brief over the six that fit best |
-| rerank-only | hybrid (k 30), rerank (10) | the order the reranker produces, with no model call and no embedding |
-| deep-audit | BM25, kNN, hybrid, rerank, cited answer | every retriever, the hybrid list reordered, then a cited answer |
-| enhanced-brief | enhance (detailed), hybrid search, llm | the query sharpened into a brief, a search, then the answer to the sharpened task |
-| expertise-panel | enhance, expertise (5), llm (persona auto) | the query sharpened, the expertise ranked, then a critique in the top persona's voice |
-| tag-questions | tag counts, tag scoped kNN, llm (json) | five questions the sources inside one tag path already answer |
-| risk-register | hybrid (k 15), llm (json) | every risk with a severity, its evidence and a mitigation |
-| timeline-brief | hybrid (k 12), llm | the events the hits carry as one timeline, oldest first |
-| gap-analysis | tag counts, hybrid search, llm | what the corpus covers, what it never covers, and what a reader still has to ask |
-| reranked-digest | tag counts, hybrid (k 20), rerank (6), llm | a one page digest of the six hits that fit the question best |
-| next-actions | hybrid, cited answer, llm (json) | the five actions a cited answer implies, with an owner and a reason each |
+| Id                    | Steps                                      | What it answers                                                                        |
+| --------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| hybrid-cited-answer   | hybrid search, cited answer                | the shortest useful pipeline: one search, one answer citing its sources                |
+| bm25-brief            | BM25 search, llm                           | a written brief over the six keyword hits                                              |
+| semantic-keywords     | kNN search, llm (json)                     | the five terms a reader should try next                                                |
+| tag-drilldown         | tag scoped search, cited answer            | an answer from inside one tag path                                                     |
+| tag-landscape         | tag counts, hybrid search, llm             | the themes in the hits and the gap the tags leave open                                 |
+| full-spectrum         | BM25, hybrid, cited answer                 | both retrievers, one cited answer over the hybrid list                                 |
+| tags-only             | tag counts                                 | the tag counts of every core in scope: one step, no search, no model call              |
+| retrieval-only        | BM25, kNN                                  | the two lists side by side without a completion, to compare retrievers                 |
+| wide-cited-answer     | hybrid (k 25), cited answer                | a wide net, answered from the twelve best sources                                      |
+| single-hit-brief      | kNN (k 1), llm                             | a brief on one hit alone: the smallest model call worth making                         |
+| tag-scoped-answer     | tag counts, tag scoped kNN, cited answer   | an answer from inside one tag path, counts first                                       |
+| comparison-table      | hybrid, llm (json)                         | a JSON table of where the sources agree and differ                                     |
+| evidence-json         | BM25 (k 12), llm (json)                    | each claim with the hit number it came from, as JSON                                   |
+| executive-summary     | hybrid (k 15), llm                         | three sentences of findings, then one next action                                      |
+| question-set          | kNN, llm (json)                            | five questions these sources can already answer, as JSON                               |
+| full-audit            | BM25, kNN, hybrid, cited answer            | every retriever in one four step run                                                   |
+| embedding-benchmark   | embedding benchmark                        | every embedding model of the LLM endpoint index timed on one probe: the fastest first  |
+| reranked-cited-answer | hybrid (k 20), rerank (8), cited answer    | a wide net reordered on the query's own terms, then a cited answer over the best eight |
+| reranked-brief        | BM25 (k 25), rerank (6), llm               | a wide keyword net reordered, then a brief over the six that fit best                  |
+| rerank-only           | hybrid (k 30), rerank (10)                 | the order the reranker produces, with no model call and no embedding                   |
+| deep-audit            | BM25, kNN, hybrid, rerank, cited answer    | every retriever, the hybrid list reordered, then a cited answer                        |
+| enhanced-brief        | enhance (detailed), hybrid search, llm     | the query sharpened into a brief, a search, then the answer to the sharpened task      |
+| expertise-panel       | enhance, expertise (5), llm (persona auto) | the query sharpened, the expertise ranked, then a critique in the top persona's voice  |
+| tag-questions         | tag counts, tag scoped kNN, llm (json)     | five questions the sources inside one tag path already answer                          |
+| risk-register         | hybrid (k 15), llm (json)                  | every risk with a severity, its evidence and a mitigation                              |
+| timeline-brief        | hybrid (k 12), llm                         | the events the hits carry as one timeline, oldest first                                |
+| gap-analysis          | tag counts, hybrid search, llm             | what the corpus covers, what it never covers, and what a reader still has to ask       |
+| reranked-digest       | tag counts, hybrid (k 20), rerank (6), llm | a one page digest of the six hits that fit the question best                           |
+| next-actions          | hybrid, cited answer, llm (json)           | the five actions a cited answer implies, with an owner and a reason each               |
 
 A seeded pipeline is never overwritten by a second seed unless replace is on, so a definition that
 was edited stays edited.
@@ -1606,18 +1606,18 @@ whatever its type needs without a mapping rejecting it.
 
 ### Step types
 
-| type | Fields | What it does |
-| --- | --- | --- |
-| search | mode (text, knn, hybrid), k, cores, tags | the three retrieval modes; a non-empty tags becomes the tag-scoped kNN search |
-| tagCounts | cores | the cluster's own tag aggregation, as tag and count pairs |
-| rerank | top | reorders the hits of the search before it on the query's own terms - a term in the title counts double, in the snippet once, a tag equal to a term twice - and keeps the best top of them (8 by default). A lexical pass, so it costs no model call and no embedding, and the cited answer after it reads the sources that fit the question |
-| rag | limit, persona, model | a cited answer over the hits of the search before it |
-| llm | prompt, json, model, persona | one completion; json asks the host for a JSON object |
-| enhance | style, audience, model | the query rewritten into a brief by the prompt endpoint |
-| expertise | top, model | the expertise areas the query needs, best first, with the personas behind them |
-| embedding | runs, models, activate, text | every embedding model of the endpoint index timed on one probe; activate makes the fastest model's endpoint the active one, so the steps after it run on that model |
-| fileImport | directory, plus every file ingest option (index, idField, append, embed, source, densevector, …) | every .json file of a directory imported into one index, one file after another, each through the path a posted file takes |
-| ingest | queries, coreName, embed, expandQueries, resultLimit, skipSingleTag | a core built from topics: expand the queries, wide net, tag and index; the seeded sample leaves embed off, so a run is fast |
+| type       | Fields                                                                                           | What it does                                                                                                                                                                                                                                                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| search     | mode (text, knn, hybrid), k, cores, tags                                                         | the three retrieval modes; a non-empty tags becomes the tag-scoped kNN search                                                                                                                                                                                                                                                               |
+| tagCounts  | cores                                                                                            | the cluster's own tag aggregation, as tag and count pairs                                                                                                                                                                                                                                                                                   |
+| rerank     | top                                                                                              | reorders the hits of the search before it on the query's own terms - a term in the title counts double, in the snippet once, a tag equal to a term twice - and keeps the best top of them (8 by default). A lexical pass, so it costs no model call and no embedding, and the cited answer after it reads the sources that fit the question |
+| rag        | limit, persona, model                                                                            | a cited answer over the hits of the search before it                                                                                                                                                                                                                                                                                        |
+| llm        | prompt, json, model, persona                                                                     | one completion; json asks the host for a JSON object                                                                                                                                                                                                                                                                                        |
+| enhance    | style, audience, model                                                                           | the query rewritten into a brief by the prompt endpoint                                                                                                                                                                                                                                                                                     |
+| expertise  | top, model                                                                                       | the expertise areas the query needs, best first, with the personas behind them                                                                                                                                                                                                                                                              |
+| embedding  | runs, models, activate, text                                                                     | every embedding model of the endpoint index timed on one probe; activate makes the fastest model's endpoint the active one, so the steps after it run on that model                                                                                                                                                                         |
+| fileImport | directory, plus every file ingest option (index, idField, append, embed, source, densevector, …) | every .json file of a directory imported into one index, one file after another, each through the path a posted file takes                                                                                                                                                                                                                  |
+| ingest     | queries, coreName, embed, expandQueries, resultLimit, skipSingleTag                              | a core built from topics: expand the queries, wide net, tag and index; the seeded sample leaves embed off, so a run is fast                                                                                                                                                                                                                 |
 
 A step may also carry model and persona, which override the ones the run was called with, and an
 id, which is how the result JSON reports it. Every definition is validated before it is stored: a
@@ -1643,38 +1643,38 @@ step.
 
 Every seeded pipeline, with the question its run answers:
 
-| # | id | What one run answers |
-| --- | --- | --- |
-| 1 | hybrid-cited-answer | hybrid search, then a cited answer: the shortest useful run |
-| 2 | bm25-brief | keyword search, then a written brief over the six hits |
-| 3 | semantic-keywords | vector search, then five terms to try next, as JSON |
-| 4 | tag-drilldown | the query used as a tag path, then a cited answer from inside it |
-| 5 | tag-landscape | tag counts and hits, then the themes and the gap they leave |
-| 6 | full-spectrum | BM25 then hybrid, then one cited answer over both |
-| 7 | tags-only | tag counts alone: no search, no model call, the cheapest smoke test |
-| 8 | retrieval-only | BM25 and kNN side by side, no completion |
-| 9 | wide-cited-answer | a 25 hit hybrid net, answered from the twelve best sources |
-| 10 | single-hit-brief | one kNN hit, three sentences: the smallest model call worth making |
-| 11 | tag-scoped-answer | tag counts, tag scoped kNN, then a cited answer |
-| 12 | comparison-table | where the sources agree and differ, as a JSON table |
-| 13 | evidence-json | each claim with the hit number it came from, as JSON |
-| 14 | executive-summary | three sentences of findings, then one next action |
-| 15 | question-set | five questions these sources can already answer, as JSON |
-| 16 | full-audit | BM25, kNN, hybrid and a cited answer in one four step run |
-| 17 | embedding-benchmark | every embedding model of the LLM endpoint index timed: the fastest first |
-| 18 | embed-then-ingest | the fastest embedding model activated, then two cores built from topics |
-| 19 | reranked-cited-answer | a 20 hit hybrid net, reordered on the query terms, answered from the best eight |
-| 20 | reranked-brief | a 25 hit keyword net, reordered, then a brief over the six best |
-| 21 | rerank-only | one wide search and the reorder alone: no model call, no embedding |
-| 22 | deep-audit | BM25, kNN, hybrid, the reranker, then a cited answer: five steps |
-| 23 | enhanced-brief | the query sharpened into a brief, a hybrid search, then the answer |
-| 24 | expertise-panel | the query sharpened, the expertise ranked, then a critique in that voice |
-| 25 | tag-questions | tag counts, a search inside the tag path, then five questions, as JSON |
-| 26 | risk-register | every risk with a severity, its evidence and a mitigation, as JSON |
-| 27 | timeline-brief | the events the hits carry, as one timeline, oldest first |
-| 28 | gap-analysis | tag counts and hits, then what the corpus never covers |
-| 29 | reranked-digest | tag counts, a wide net, the reranker, then a one page digest |
-| 30 | next-actions | a cited answer, then the five actions it implies, as JSON |
+| #   | id                    | What one run answers                                                            |
+| --- | --------------------- | ------------------------------------------------------------------------------- |
+| 1   | hybrid-cited-answer   | hybrid search, then a cited answer: the shortest useful run                     |
+| 2   | bm25-brief            | keyword search, then a written brief over the six hits                          |
+| 3   | semantic-keywords     | vector search, then five terms to try next, as JSON                             |
+| 4   | tag-drilldown         | the query used as a tag path, then a cited answer from inside it                |
+| 5   | tag-landscape         | tag counts and hits, then the themes and the gap they leave                     |
+| 6   | full-spectrum         | BM25 then hybrid, then one cited answer over both                               |
+| 7   | tags-only             | tag counts alone: no search, no model call, the cheapest smoke test             |
+| 8   | retrieval-only        | BM25 and kNN side by side, no completion                                        |
+| 9   | wide-cited-answer     | a 25 hit hybrid net, answered from the twelve best sources                      |
+| 10  | single-hit-brief      | one kNN hit, three sentences: the smallest model call worth making              |
+| 11  | tag-scoped-answer     | tag counts, tag scoped kNN, then a cited answer                                 |
+| 12  | comparison-table      | where the sources agree and differ, as a JSON table                             |
+| 13  | evidence-json         | each claim with the hit number it came from, as JSON                            |
+| 14  | executive-summary     | three sentences of findings, then one next action                               |
+| 15  | question-set          | five questions these sources can already answer, as JSON                        |
+| 16  | full-audit            | BM25, kNN, hybrid and a cited answer in one four step run                       |
+| 17  | embedding-benchmark   | every embedding model of the LLM endpoint index timed: the fastest first        |
+| 18  | embed-then-ingest     | the fastest embedding model activated, then two cores built from topics         |
+| 19  | reranked-cited-answer | a 20 hit hybrid net, reordered on the query terms, answered from the best eight |
+| 20  | reranked-brief        | a 25 hit keyword net, reordered, then a brief over the six best                 |
+| 21  | rerank-only           | one wide search and the reorder alone: no model call, no embedding              |
+| 22  | deep-audit            | BM25, kNN, hybrid, the reranker, then a cited answer: five steps                |
+| 23  | enhanced-brief        | the query sharpened into a brief, a hybrid search, then the answer              |
+| 24  | expertise-panel       | the query sharpened, the expertise ranked, then a critique in that voice        |
+| 25  | tag-questions         | tag counts, a search inside the tag path, then five questions, as JSON          |
+| 26  | risk-register         | every risk with a severity, its evidence and a mitigation, as JSON              |
+| 27  | timeline-brief        | the events the hits carry, as one timeline, oldest first                        |
+| 28  | gap-analysis          | tag counts and hits, then what the corpus never covers                          |
+| 29  | reranked-digest       | tag counts, a wide net, the reranker, then a one page digest                    |
+| 30  | next-actions          | a cited answer, then the five actions it implies, as JSON                       |
 
 The run body is the query alone; model and persona are optional, and a step that carries its own
 wins over the one the run was given. The same thirty commands are block 15 of /api/help, so a
@@ -1684,147 +1684,147 @@ sheet taken from the service always matches this list:
     curl -s -X POST http://localhost:8080/api/pipeline/hybrid-cited-answer/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # bm25-brief - keyword search, then a written brief over the six hits
     curl -s -X POST http://localhost:8080/api/pipeline/bm25-brief/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # semantic-keywords - vector search, then five terms to try next, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/semantic-keywords/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # tag-drilldown - the query used as a tag path, then a cited answer from inside it
     curl -s -X POST http://localhost:8080/api/pipeline/tag-drilldown/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # tag-landscape - tag counts and hits, then the themes and the gap they leave
     curl -s -X POST http://localhost:8080/api/pipeline/tag-landscape/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # full-spectrum - BM25 then hybrid, then one cited answer over both
     curl -s -X POST http://localhost:8080/api/pipeline/full-spectrum/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # tags-only - tag counts alone: no search, no model call, the cheapest smoke test
     curl -s -X POST http://localhost:8080/api/pipeline/tags-only/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # retrieval-only - BM25 and kNN side by side, no completion
     curl -s -X POST http://localhost:8080/api/pipeline/retrieval-only/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # wide-cited-answer - a 25 hit hybrid net, answered from the twelve best sources
     curl -s -X POST http://localhost:8080/api/pipeline/wide-cited-answer/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # single-hit-brief - one kNN hit, three sentences: the smallest model call worth making
     curl -s -X POST http://localhost:8080/api/pipeline/single-hit-brief/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # tag-scoped-answer - tag counts, tag scoped kNN, then a cited answer
     curl -s -X POST http://localhost:8080/api/pipeline/tag-scoped-answer/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # comparison-table - where the sources agree and differ, as a JSON table
     curl -s -X POST http://localhost:8080/api/pipeline/comparison-table/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # evidence-json - each claim with the hit number it came from, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/evidence-json/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # executive-summary - three sentences of findings, then one next action
     curl -s -X POST http://localhost:8080/api/pipeline/executive-summary/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # question-set - five questions these sources can already answer, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/question-set/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # full-audit - BM25, kNN, hybrid and a cited answer in one four step run
     curl -s -X POST http://localhost:8080/api/pipeline/full-audit/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # embedding-benchmark - every embedding model of the LLM endpoint index timed: the fastest first
     curl -s -X POST http://localhost:8080/api/pipeline/embedding-benchmark/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # embed-then-ingest - the fastest embedding model activated, then two cores built from topics
     curl -s -X POST http://localhost:8080/api/pipeline/embed-then-ingest/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # reranked-cited-answer - a 20 hit hybrid net, reordered on the query terms, answered from the best eight
     curl -s -X POST http://localhost:8080/api/pipeline/reranked-cited-answer/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # reranked-brief - a 25 hit keyword net, reordered, then a brief over the six best
     curl -s -X POST http://localhost:8080/api/pipeline/reranked-brief/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # rerank-only - one wide search and the reorder alone: no model call, no embedding
     curl -s -X POST http://localhost:8080/api/pipeline/rerank-only/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # deep-audit - BM25, kNN, hybrid, the reranker, then a cited answer: five steps
     curl -s -X POST http://localhost:8080/api/pipeline/deep-audit/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # enhanced-brief - the query sharpened into a brief, a hybrid search, then the answer
     curl -s -X POST http://localhost:8080/api/pipeline/enhanced-brief/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # expertise-panel - the query sharpened, the expertise ranked, then a critique in that voice
     curl -s -X POST http://localhost:8080/api/pipeline/expertise-panel/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # tag-questions - tag counts, a search inside the tag path, then five questions, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/tag-questions/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # risk-register - every risk with a severity, its evidence and a mitigation, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/risk-register/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # timeline-brief - the events the hits carry, as one timeline, oldest first
     curl -s -X POST http://localhost:8080/api/pipeline/timeline-brief/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # gap-analysis - tag counts and hits, then what the corpus never covers
     curl -s -X POST http://localhost:8080/api/pipeline/gap-analysis/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # reranked-digest - tag counts, a wide net, the reranker, then a one page digest
     curl -s -X POST http://localhost:8080/api/pipeline/reranked-digest/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
-    
+
     # next-actions - a cited answer, then the five actions it implies, as JSON
     curl -s -X POST http://localhost:8080/api/pipeline/next-actions/run \
       -H "Content-Type: application/json" \
@@ -1850,18 +1850,18 @@ other fifteen need one, and a run that answers ok:false carries the reason in it
 
 ### The endpoints
 
-| Method | Path | Body | Returns |
-| --- | --- | --- | --- |
-| GET | /api/pipeline | - | index, count and every stored pipeline, newest change first |
-| GET | /api/pipeline/components | - | step types, placeholders and every component, each with the endpoint it mirrors and the steps it adds |
-| POST | /api/pipeline/seed | optional replace | created, updated, skipped and the ids |
-| GET | /api/pipeline/{id} | - | one pipeline, the whole JSON definition, 404 when unknown |
-| POST | /api/pipeline | name (or id), description, tags, steps | the stored pipeline |
-| PUT | /api/pipeline/{id} | any of name, description, tags, steps, persona, model | the updated pipeline |
-| DELETE | /api/pipeline/{id} | - | the id that was removed |
-| POST | /api/pipeline/{id}/steps | component or endpoint, params, optional id | the pipeline and the step ids that were added |
-| DELETE | /api/pipeline/{id}/steps/{stepId} | - | the pipeline without that step |
-| POST | /api/pipeline/{id}/run | query, optional model and persona | ok, every step with its output and ms, the last result, tookMs |
+| Method | Path                              | Body                                                  | Returns                                                                                               |
+| ------ | --------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET    | /api/pipeline                     | -                                                     | index, count and every stored pipeline, newest change first                                           |
+| GET    | /api/pipeline/components          | -                                                     | step types, placeholders and every component, each with the endpoint it mirrors and the steps it adds |
+| POST   | /api/pipeline/seed                | optional replace                                      | created, updated, skipped and the ids                                                                 |
+| GET    | /api/pipeline/{id}                | -                                                     | one pipeline, the whole JSON definition, 404 when unknown                                             |
+| POST   | /api/pipeline                     | name (or id), description, tags, steps                | the stored pipeline                                                                                   |
+| PUT    | /api/pipeline/{id}                | any of name, description, tags, steps, persona, model | the updated pipeline                                                                                  |
+| DELETE | /api/pipeline/{id}                | -                                                     | the id that was removed                                                                               |
+| POST   | /api/pipeline/{id}/steps          | component or endpoint, params, optional id            | the pipeline and the step ids that were added                                                         |
+| DELETE | /api/pipeline/{id}/steps/{stepId} | -                                                     | the pipeline without that step                                                                        |
+| POST   | /api/pipeline/{id}/run            | query, optional model and persona                     | ok, every step with its output and ms, the last result, tookMs                                        |
 
     # what is stored, and what a pipeline can be built from
     curl -s http://localhost:8080/api/pipeline
@@ -1964,13 +1964,13 @@ document indexed while a reader is paging never shifts the pages under it.
     curl -s -X POST http://localhost:8080/api/scroll/clear -H "Content-Type: application/json" \
       -d '{"scrollId":"<the same id>"}'
 
-| Body field | Default | What it does |
-| --- | --- | --- |
-| index | required | the index to read: GET /api/cores lists them, and a wildcard or a comma list reads several at once |
-| query | none | text matched against title, name, summary, snippet, content, description and abstract; no query reads the index from the first document on |
-| esQuery | none | a whole Elasticsearch query object instead of query, for a filter the text form cannot express |
-| size | 100 | documents per page, at most 1000: the cluster holds the whole page in memory |
-| ttl | 1m | how long the cursor survives between two calls, such as 30s, 2m or 1h |
+| Body field | Default  | What it does                                                                                                                               |
+| ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| index      | required | the index to read: GET /api/cores lists them, and a wildcard or a comma list reads several at once                                         |
+| query      | none     | text matched against title, name, summary, snippet, content, description and abstract; no query reads the index from the first document on |
+| esQuery    | none     | a whole Elasticsearch query object instead of query, for a filter the text form cannot express                                             |
+| size       | 100      | documents per page, at most 1000: the cluster holds the whole page in memory                                                               |
+| ttl        | 1m       | how long the cursor survives between two calls, such as 30s, 2m or 1h                                                                      |
 
 Each document comes back as index, id and source, with the whole stored document under source,
 which is what a scroll is for: reading the documents themselves rather than a scored hit list.
@@ -1980,22 +1980,22 @@ of 1000 is 37 calls and 37 pages of memory rather than one response holding the 
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| "Unknown persona 'x'" | nothing was imported in this run, or the id is wrong | POST /api/personas/import, then check the ids with GET /api/personas |
-| Persona import reports created 0 | every entry lacked a name, or the file was empty | check the shape: an array of personas, or hits with the persona under _source |
-| "No core in scope has a vector field" | the core was ingested with embed false, or its mapping predates embeddings | POST /api/cores/{name}/mapping adds the field, then re-ingest |
-| "Query vector is 768d but the cores store 384d" | the embedding model changed | delete the core and ingest it again with the current model |
-| Empty kNN result with documents present | vectors were never stored | re-ingest with embed true, then check hasVectors in /api/cores |
-| "The model host returned no vector" | the embedding model is not pulled | ollama pull nomic-embed-text |
-| 502 naming the Elasticsearch URL | the cluster is unreachable, or it is secured and ES_USERNAME / ES_PASSWORD are empty | check ES_URL and the credentials |
-| Ingest returns 404 | no source indices exist yet | load documents into Elasticsearch, or run scripts/import-samples.sh |
-| "Text fields are not optimised for aggregations" | the tags field was auto-mapped as text | the tags aggregation retries on tags.keyword automatically; a core built by an old version may need a reindex |
-| 413 on a file upload | the file is above the multipart limit | raise spring.servlet.multipart.max-file-size in application.yml |
-| S3 import answers 404 "No objects" | the prefix matched nothing, or the bucket is empty | name the objects with keys=, or check prefix and bucket in GET /api/ingest/s3/profiles |
-| S3 import answers 502 | the host refused the request, or the credentials or region are wrong | read the reason in the answer: SignatureDoesNotMatch means the secret, NoSuchBucket the bucket name, a timeout the endpoint |
-| S3 import answers 409 "No S3 profile" | tactical.s3.profiles is empty | add a profile in application.yml, or POST one to /api/ingest/s3/profiles |
-| A CSV is refused as "no array in the posted JSON" | the body opens like JSON, or the reader predates this version | the reader only treats a body as JSON when it opens with { or [ and holds one value |
+| Symptom                                           | Cause                                                                                | Fix                                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| "Unknown persona 'x'"                             | nothing was imported in this run, or the id is wrong                                 | POST /api/personas/import, then check the ids with GET /api/personas                                                        |
+| Persona import reports created 0                  | every entry lacked a name, or the file was empty                                     | check the shape: an array of personas, or hits with the persona under _source                                               |
+| "No core in scope has a vector field"             | the core was ingested with embed false, or its mapping predates embeddings           | POST /api/cores/{name}/mapping adds the field, then re-ingest                                                               |
+| "Query vector is 768d but the cores store 384d"   | the embedding model changed                                                          | delete the core and ingest it again with the current model                                                                  |
+| Empty kNN result with documents present           | vectors were never stored                                                            | re-ingest with embed true, then check hasVectors in /api/cores                                                              |
+| "The model host returned no vector"               | the embedding model is not pulled                                                    | ollama pull nomic-embed-text                                                                                                |
+| 502 naming the Elasticsearch URL                  | the cluster is unreachable, or it is secured and ES_USERNAME / ES_PASSWORD are empty | check ES_URL and the credentials                                                                                            |
+| Ingest returns 404                                | no source indices exist yet                                                          | load documents into Elasticsearch, or run scripts/import-samples.sh                                                         |
+| "Text fields are not optimised for aggregations"  | the tags field was auto-mapped as text                                               | the tags aggregation retries on tags.keyword automatically; a core built by an old version may need a reindex               |
+| 413 on a file upload                              | the file is above the multipart limit                                                | raise spring.servlet.multipart.max-file-size in application.yml                                                             |
+| S3 import answers 404 "No objects"                | the prefix matched nothing, or the bucket is empty                                   | name the objects with keys=, or check prefix and bucket in GET /api/ingest/s3/profiles                                      |
+| S3 import answers 502                             | the host refused the request, or the credentials or region are wrong                 | read the reason in the answer: SignatureDoesNotMatch means the secret, NoSuchBucket the bucket name, a timeout the endpoint |
+| S3 import answers 409 "No S3 profile"             | tactical.s3.profiles is empty                                                        | add a profile in application.yml, or POST one to /api/ingest/s3/profiles                                                    |
+| A CSV is refused as "no array in the posted JSON" | the body opens like JSON, or the reader predates this version                        | the reader only treats a body as JSON when it opens with { or [ and holds one value                                         |
 
 ## Works for me :)
 
@@ -2024,15 +2024,15 @@ project root; only the last two take a while.
 
 The seven scripts, what each one does and what it takes:
 
-| Script | What it does | Arguments and variables |
-| --- | --- | --- |
-| scripts/import-personas.sh | imports a persona export and prints the registry | the file (the shipped sample by default), then the base URL |
-| scripts/import-samples.sh | loads the 27 documents, the 36,937 quotes and the persona export | the base URL, then a source index name for the documents |
+| Script                      | What it does                                                                                                                                                | Arguments and variables                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| scripts/import-personas.sh  | imports a persona export and prints the registry                                                                                                            | the file (the shipped sample by default), then the base URL                                          |
+| scripts/import-samples.sh   | loads the 27 documents, the 36,937 quotes and the persona export                                                                                            | the base URL, then a source index name for the documents                                             |
 | scripts/import-wikipedia.sh | posts every source file of sample-data/wikipedia into one index, in name order, each file appended after the last; the folder note and archives are skipped | the base URL, then the index name (articles by default); WIKI_DIR for another folder of source files |
-| scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
-| scripts/test-pipelines.sh | the thirty sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
-| scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |
-| scripts/tactical | the API from the shell, one command per task, --json for the raw answer | --base, --key, --json; TACTICAL_BASE, TACTICAL_KEY, TACTICAL_TIMEOUT |
+| scripts/verify.sh           | every pipeline, PASS or FAIL, exit code = the number of failures                                                                                            | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT                                            |
+| scripts/test-pipelines.sh   | the thirty sample pipelines only: no ingest, no personas, no fixtures                                                                                       | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT                                                       |
+| scripts/test.sh             | the same calls as plain curl, every response printed in full                                                                                                | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT                                                |
+| scripts/tactical            | the API from the shell, one command per task, --json for the raw answer                                                                                     | --base, --key, --json; TACTICAL_BASE, TACTICAL_KEY, TACTICAL_TIMEOUT                                 |
 
 Each one is self-contained, so any of them can be run on its own against a service that already
 has its data:

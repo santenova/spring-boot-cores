@@ -14,11 +14,11 @@ bash scripts/import-personas.sh;
 
 bash scripts/import-samples.sh;
 
-bash scripts/test-pipelines.sh;
+##bash scripts/test-pipelines.sh;
 
 #bash scripts/verify.sh;
 
-#bash scripts/test.sh;
+bash scripts/test.sh;
 # 4  every script, in the order they depend on each other: the personas, then the sample
 #    documents, then the whole pipeline twice, then the eighteen sample pipelines on their own
 #bash scripts/import-personas.sh;
