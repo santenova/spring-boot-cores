@@ -82,6 +82,23 @@ public class PersonaIndexer {
         }
     }
 
+    /**
+     * How many personas the index already holds: 0 when it is missing, or when the cluster does
+     * not answer. The startup import only asks whether it is populated, so a cluster that is down
+     * must read as empty rather than fail the boot.
+     */
+    public long count() {
+        try {
+            EsClient.EsResponse answer = es.raw("GET", "/" + EsClient.enc(INDEX) + "/_count", null);
+            if (!answer.ok() || answer.body() == null) {
+                return 0;
+            }
+            return answer.body().path("count").asLong(0);
+        } catch (RuntimeException error) {
+            return 0;
+        }
+    }
+
     /** Removes one persona from the index, so a deleted voice cannot be found by a kNN query. */
     public void remove(String id) {
         try {

@@ -21,10 +21,15 @@ CORE_INDEX="knowledge_core_$CORE"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# With the session gateway on, every call below needs the Keycloak session a browser would have:
+# scripts/session.sh logs in with the seeded test user and puts the header in AUTH, which the curl
+# wrapper sends. With SESSION_ENABLED=false it is a no-op and AUTH stays empty.
+AUTH=()
+
 say() { printf '\n== %s ==\n' "$*"; }
 
 # Every request is bounded, so a slow or dead endpoint ends its own step instead of the run.
-curl() { command curl -sS --max-time "$TIMEOUT" "$@"; }
+curl() { command curl -sS --max-time "$TIMEOUT" "${AUTH[@]}" "$@"; }
 
 # Pretty-prints a JSON response when jq is available, and leaves anything else untouched.
 pretty() {
@@ -69,6 +74,12 @@ stream() { # stream <path> <json>
   curl -sS -N -X POST "$BASE$1" -H 'Content-Type: application/json' -d "$2"
   printf '\n'
 }
+
+# The login first, so a stack whose gateway is on answers the calls below instead of refusing them.
+if [ -f "$(dirname "$0")/session.sh" ]; then
+  . "$(dirname "$0")/session.sh"
+  session_login "$BASE" || exit 1
+fi
 
 say "1  Installation - the service, both dependencies, and the embedding benchmark"
 get /
@@ -119,7 +130,7 @@ post_status /api/solution '{"task":""}'
 say "4  Cores - the list the UI shows"
 get /api/cores
 
-say "5  Ingest - expand, wide net, tag, index (no vectors)"
+say "5  Ingest - expand, one search per term, tag, index (no vectors)"
 post /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
 get "/api/cores/$CORE/mapping"
 post "/api/cores/$CORE/mapping" '{}'

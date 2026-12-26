@@ -82,7 +82,10 @@ public final class Dtos {
     public record RagResult(String answer, List<RagSource> sources, String note) {
     }
 
-    /** The hits to summarise, with the optional model and how many of them to read. */
+    /**
+     * The hits to summarise, with the optional model and how many of them to read. hits may be
+     * left out: the summary then runs the search for the query itself.
+     */
     public record SummaryRequest(String query, List<SearchHit> hits, String model, Integer limit) {
     }
 
@@ -103,6 +106,64 @@ public final class Dtos {
     public record KeywordResult(List<Keyword> keywords, String model) {
     }
 
+    /** The hits to turn into questions, with the optional model and how many to ask for. */
+    public record QuestionRequest(String query, List<SearchHit> hits, String model, Integer limit) {
+    }
+
+    /** One question the hits leave open, and the one thing its answer would settle. */
+    public record Question(String question, String why) {
+    }
+
+    /** The questions a query's results raise, the model that wrote them and how many hits were read. */
+    public record QuestionResult(List<Question> questions, String model, int results, long tookMs) {
+    }
+
+    /** The hits to audit for missing evidence, with the optional model and how many gaps to name. */
+    public record GapRequest(String query, List<SearchHit> hits, String model, Integer limit) {
+    }
+
+    /** One thing the evidence set lacks, why it matters, and the query that would go and find it. */
+    public record EvidenceGap(String gap, String why, String nextQuery) {
+    }
+
+    /** The evidence gaps of a query's results, the model that found them and how many hits were read. */
+    public record GapResult(List<EvidenceGap> gaps, String model, int results, long tookMs) {
+    }
+
+    /** The hits to inventory, with how many of them to list. No model is involved. */
+    public record InventoryRequest(String query, List<SearchHit> hits, Integer limit) {
+    }
+
+    /** How many of the retrieved documents came from one source index. */
+    public record InventorySource(String source, int count) {
+    }
+
+    /** How many of the retrieved documents carry one tag. */
+    public record InventoryTag(String tag, int count) {
+    }
+
+    /** One retrieved document: what it is called, where it came from and how much text it holds. */
+    public record InventoryRow(String id, String title, String source, List<String> tags, int chars) {
+    }
+
+    /** What a query actually retrieved: the total, the sources, the tags and one row per document. */
+    public record InventoryResult(String query, int total, List<InventorySource> sources,
+                                  List<InventoryTag> tags, List<InventoryRow> entries) {
+    }
+
+    /** A queue definition: a name, the prompt in front of every string, and the strings themselves. */
+    public record QueueRequest(String name, String prompt, String model, List<String> items) {
+    }
+
+    /** One string of a queue with the answer it got, or the reason that call failed. */
+    public record QueueItemResult(int n, String item, String answer, boolean ok, String error) {
+    }
+
+    /** One run of a queue: what it ran, how many strings answered, and each of their results. */
+    public record QueueRunResult(String queue, String run, String model, int items, int ok, int failed,
+                                 long tookMs, List<QueueItemResult> results) {
+    }
+
     /** Where to load the shipped sample documents: the given index, or the default one. */
     public record SampleImportRequest(String index) {
     }
@@ -113,14 +174,20 @@ public final class Dtos {
 
     /**
      * One ingest: the topics, the core they build, and the switches that shape it (query
-     * expansion, embeddings, the per-query limit and whether thin matches are dropped).
+     * expansion, embeddings, the per-query limit, whether thin matches are dropped, and the
+     * optional relevance pass with the score a match has to reach to be kept).
      */
     public record IngestRequest(List<String> queries, String coreName, Boolean expandQueries, Boolean embed,
-                                Integer resultLimit, Boolean skipSingleTag) {
+                                Integer resultLimit, Boolean skipSingleTag, Boolean relevanceCheck,
+                                Double relevanceThreshold) {
     }
 
-    /** What an ingest did: the index it wrote, its log lines and the indexed, failed and vector counts. */
-    public record IngestResult(String index, List<String> log, int indexed, int failed, int vectors) {
+    /**
+     * What an ingest did: the index it wrote, its log lines, the indexed, failed and vector counts
+     * and how many matches the relevance pass filtered out.
+     */
+    public record IngestResult(String index, List<String> log, int indexed, int failed, int vectors,
+                               int filtered) {
     }
 
     /**

@@ -66,9 +66,20 @@ public class S3IngestController {
     }
 
     /**
+     * The default: with no stream flag the whole import comes back as one JSON object, so a plain
+     * curl call answers JSON a script can read.
+     */
+    @PostMapping(params = "!stream")
+    public Map<String, Object> ingestDefault(@RequestBody(required = false) Map<String, Object> body,
+                                             @RequestParam Map<String, String> query) {
+        return ingest(body, query);
+    }
+
+    /**
      * The whole import as one JSON object: the profile, the tenant, the objects, the indices they
      * became and the counts. keys names objects exactly; without it everything under prefix is
-     * imported, up to limit. Every file ingest option applies to each object.
+     * imported, up to limit. Every file ingest option applies to each object. stream=false is
+     * accepted as well, so a caller that still names the flag gets the same object.
      */
     @PostMapping(params = "stream=false")
     public Map<String, Object> ingest(@RequestBody(required = false) Map<String, Object> body,
@@ -78,11 +89,12 @@ public class S3IngestController {
     }
 
     /**
-     * The streaming interface: a profile frame, then one fetch and one indexed frame per object,
-     * then a done frame carrying the totals. A failed object is reported as an error frame and
-     * the batch carries on, because one unreadable file should not stop the others.
+     * The streaming interface, asked with stream=true: a profile frame, then one fetch and one
+     * indexed frame per object, then a done frame carrying the totals. A failed object is reported
+     * as an error frame and the batch carries on, because one unreadable file should not stop the
+     * others.
      */
-    @PostMapping(produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PostMapping(params = "stream=true", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<StreamingResponseBody> stream(@RequestBody(required = false) Map<String, Object> body,
                                                        @RequestParam Map<String, String> query) {
         String profile = value(body, query, "profile");

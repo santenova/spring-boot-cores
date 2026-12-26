@@ -271,7 +271,8 @@ public class PipelineRunner {
                 }
                 IngestResult result = ingest.run(new IngestRequest(queries, text(step.get("coreName")),
                         flag(step.get("expandQueries")), flag(step.get("embed")),
-                        number(step.get("resultLimit")), flag(step.get("skipSingleTag"))));
+                        number(step.get("resultLimit")), flag(step.get("skipSingleTag")),
+                        flag(step.get("relevanceCheck")), decimal(step.get("relevanceThreshold"))));
                 state.text = result.index() + ": " + result.indexed() + " documents indexed, "
                         + result.vectors() + " vectors";
                 return result;
@@ -448,8 +449,21 @@ public class PipelineRunner {
         }
     }
 
+    /** A decimal field such as a relevance threshold, or null when it was not sent. */
+    private static Double decimal(Object value) {
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return value == null || String.valueOf(value).isBlank() ? null : Double.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
     /** A field read as text, with null and a missing field both empty. */
     private static String text(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
     }
 }
+

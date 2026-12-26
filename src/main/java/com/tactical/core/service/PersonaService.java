@@ -62,10 +62,19 @@ public class PersonaService {
             return;
         }
         String source = props.personas().sampleFile();
+        // The index outlives a restart, so it says whether this stack has already embedded the
+        // personas. When it has, the file is only read into the registry and nothing is written
+        // or embedded again - that write is what made every start spend minutes on the model.
+        long indexed = indexer.count();
         try {
-            PersonaImportResult result = importFile(source);
-            log.info("Imported {} persona(s) from {} ({} skipped)",
-                    result.created(), result.source(), result.skipped());
+            PersonaImportResult result = importFile(source, indexed == 0);
+            if (indexed == 0) {
+                log.info("Imported {} persona(s) from {} ({} skipped)",
+                        result.created(), result.source(), result.skipped());
+            } else {
+                log.info("Registry loaded from {}: {} persona(s); {} already holds {} - nothing re-embedded",
+                        result.source(), result.created(), PersonaIndexer.INDEX, indexed);
+            }
         } catch (RuntimeException error) {
             log.warn("No personas loaded from {}: {}", source, error.getMessage());
         }
@@ -140,9 +149,15 @@ public class PersonaService {
      * Elasticsearch export (each persona wrapped in _source) all read the same way. Importing
      * the same file twice updates the entries in place instead of duplicating them. Every
      * imported persona is also written to the persona index, with a dense vector built from its
-     * expertise areas and tags.
+     * expertise areas and tags - unless writeIndex is false, which is how the startup load fills
+     * the registry without embedding a stack that has already indexed these personas.
      */
     public synchronized PersonaImportResult importFile(String source) {
+        return importFile(source, true);
+    }
+
+    /** The same import, with the persona index write made optional. */
+    public synchronized PersonaImportResult importFile(String source, boolean writeIndex) {
         String location = source == null || source.isBlank() ? SAMPLE_FILE : source.trim();
         JsonNode root = read(location);
         List<JsonNode> nodes = new ArrayList<>();
@@ -167,15 +182,23 @@ public class PersonaService {
             Persona persona = normalise(id.isEmpty() ? name : id, name, value(body, "description"),
                     value(body, "instructions"), value(body, "tone"), value(body, "category"),
                     value(body, "icon"), values(body, "expertise_areas"), values(body, "tags"), location);
+            // A persona already in the registry and unchanged is left alone: re-indexing it would
+            // embed it again on every start, and the startup import runs on each boot
+            if (persona.equals(personas.get(persona.id()))) {
+                skipped++;
+                continue;
+            }
             personas.put(persona.id(), persona);
             imported.add(persona);
             created++;
             lines.add(persona.id() + " (" + persona.name() + ")");
         }
         lines.add(0, "source: " + location);
-        String indexed = indexer.index(imported);
-        if (!indexed.isBlank()) {
-            lines.add(indexed);
+        if (writeIndex) {
+            String indexed = indexer.index(imported);
+            if (!indexed.isBlank()) {
+                lines.add(indexed);
+            }
         }
         return new PersonaImportResult(location, nodes.size(), created, skipped, lines);
     }

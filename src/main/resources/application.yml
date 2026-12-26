@@ -44,6 +44,43 @@ tactical:
         api-key: ${OPENAI_PROJECT_API_KEY:}
         chat-model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
         embedding-model: ${OPENAI_EMBED_MODEL:text-embedding-3-small}
+      # The same Ollama behind the nginx proxy of the compose stack, over TLS on port 443.
+      # The stack's certificate is self-signed, so this entry is marked insecure: it alone is
+      # reached with a client that accepts the local certificate.
+      - id: ollama-https
+        label: Ollama (nginx HTTPS)
+        base-url: ${OLLAMA_PROXY_URL:https://localhost:443/v1}
+        api-key: ${OLLAMA_API_KEY:ollama}
+        chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
+        embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+        insecure: true
+      # Ollama by its compose service name, for a run inside the stack where localhost is the
+      # app container itself. Outside it, the entry is simply unreachable.
+      - id: ollama-docker
+        label: Ollama (compose service)
+        base-url: ${OLLAMA_DOCKER_URL:http://ollama:11434/v1}
+        api-key: ${OLLAMA_API_KEY:ollama}
+        chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
+        embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+      # The same Ollama behind an ngrok tunnel, so a run on another machine can reach it. ngrok
+      # terminates TLS with a certificate of its own, so this entry is trusted like any public
+      # host and carries no insecure flag.
+      - id: ollama-ngrok
+        label: Ollama (ngrok proxy)
+        base-url: ${OLLAMA_NGROK_URL:https://christy-ramentaceous-verbatim.ngrok-free.dev/v1}
+        api-key: ${OLLAMA_API_KEY:ollama}
+        chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
+        embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+      # The Ollama installed on this machine, reached from inside a container. Docker Desktop
+      # publishes it as host.docker.internal, and extra_hosts in docker-compose.yml gives the same
+      # name on Linux. This is the fast path where the container has no card of its own: a host
+      # install runs the model on Metal or CUDA, while a container runs it on the CPU.
+      - id: ollama-host
+        label: Ollama (this machine)
+        base-url: ${OLLAMA_HOST_URL:http://host.docker.internal:11434/v1}
+        api-key: ${OLLAMA_API_KEY:ollama}
+        chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
+        embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
 
   elastic:
     # Which endpoint below is used. Label match is case-insensitive, first entry is the fallback.
@@ -63,7 +100,7 @@ tactical:
     # Imported at startup, so a persona can be named in a chat body straight away. The shipped
     # sample lives at the project root and the pom adds that directory to the classpath.
     sample-file: ${PERSONA_SAMPLE_FILE:classpath:sample-data/personas-export.json}
-    auto-import: ${PERSONA_AUTO_IMPORT:true}
+    auto-import: ${PERSONA_AUTO_IMPORT:false}
     # Fallback for a chat body that names no persona. Empty means every turn is plain.
     default-persona: ${PERSONA_DEFAULT:}
 
@@ -116,6 +153,45 @@ tactical:
     # cap over POST /api/llm/endpoints.
     mode: ${BUDGET_MODE:warn}
     daily-tokens: ${BUDGET_DAILY_TOKENS:0}
+
+  session:
+    # The gateway: with enabled true every /api call needs a Keycloak login, and the key issued for
+    # that session is the credential - carried as a cookie by a browser, or as a bearer token by a
+    # client. Off by default so a local run keeps answering every documented call unauthenticated;
+    # docker-compose.auth.yml and docker-compose.prod.yml turn it on for the stack.
+    enabled: ${SESSION_ENABLED:false}
+    # enforce needs a Keycloak login on every call. observe lets every call through and writes it to
+    # the trail with whatever identity it presented - Keycloak sees all of the traffic, and no
+    # endpoint has to be opened and nothing is refused. Start with observe to see who is calling,
+    # then switch to enforce once every client can log in.
+    mode: ${SESSION_MODE:enforce}
+    ttl: ${SESSION_TTL:60m}
+    # The shared secret nginx presents at /internal/session/validate. Change it in the stack.
+    internal-token: ${SESSION_INTERNAL_TOKEN:change-me-internal}
+    # The public issuer a browser is sent to, and the one the token's iss claim carries.
+    issuer: ${KEYCLOAK_ISSUER:http://localhost:8081/realms/tactical}
+    realm: ${KEYCLOAK_REALM:tactical}
+    client-id: ${KEYCLOAK_CLIENT_ID:tactical-api}
+    client-secret: ${KEYCLOAK_CLIENT_SECRET:tactical-api-secret}
+    # The two server-to-server endpoints. Left empty they follow the issuer; inside the compose
+    # stack they name the keycloak service instead, because localhost there is the app itself.
+    token-url: ${KEYCLOAK_TOKEN_URL:}
+    userinfo-url: ${KEYCLOAK_USERINFO_URL:}
+    # The callback Keycloak sends the browser back to, which is the public nginx address.
+    redirect-uri: ${SESSION_REDIRECT_URI:https://localhost/api/session/callback}
+    cookie-name: ${SESSION_COOKIE:tactical_session}
+    # Who may list and revoke sessions. A realm role called tactical-admin or admin does as well.
+    admins: ${SESSION_ADMINS:}
+
+  tools:
+    # The custom tool registry. Two of the seeded tools ask this service itself, so base-url is its
+    # own port: service-health reads /api/health and recent-telemetry reads /api/telemetry, both
+    # carrying the caller's own session forward, so nothing is opened up to make them work.
+    base-url: ${TOOL_BASE_URL:http://localhost:8080}
+    # The es-cli tool runs the schema-aware CLI through its HTTP wrapper. Inside the compose stack
+    # that is the es-cli-http service; outside it, the wrapper is simply unreachable and the tool
+    # answers 502.
+    es-cli-url: ${TOOL_ES_CLI_URL:http://es-cli-http:8090}
 
   search:
     default-top-k: 10

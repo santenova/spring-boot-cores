@@ -21,7 +21,7 @@ public class ApiDocs {
 GET|/api/health|Ollama and Elasticsearch reachability, the core count and the persona count
 GET|/api/models|The model ids the active host serves
 GET|/chat|The chat page: one endpoint selector, a picker over the stored conversations and a new button, every turn stored by /api/chat/conversation
-GET|/api/help|Every scripted call as one copy-paste curl command, addressed to the host it was asked from
+GET|/api/help|Every scripted call as JSON: the blocks, each call with its command, its verb and its path; format=text answers the curl sheet
 GET|/api/telemetry|The newest usage records as an OpenAI-style list, with the totals of the whole log
 WS|/ws/telemetry|Subscribe to the live feed: one telemetry.event per completed model call
 ## LLM endpoints
@@ -63,8 +63,35 @@ POST|/api/solution|A task sharpened, its expertise areas ranked, then the soluti
 ## Search
 POST|/api/search|BM25, kNN or hybrid retrieval; a body carrying tags becomes the tag-scoped kNN search
 POST|/api/search/tags|The tag and count pairs behind the navigation
-POST|/api/search/summary|The hits grouped into themes, in plain prose
-POST|/api/search/keywords|The keywords the findings never carried, each with a reason
+POST|/api/search/summary|The hits grouped into themes, in plain prose; with no hits sent the search runs first
+POST|/api/search/keywords|The keywords the findings never carried, each with a reason; an empty hits array searches first
+POST|/api/search/questions|The questions the hits leave open, each with what its answer would settle; an empty hits array searches first
+POST|/api/search/gaps|The evidence the set lacks, and the query that would find it; an empty hits array searches first
+POST|/api/search/inventory|What was retrieved: the total, the sources, the tags and one row per document; no model call
+## Queue
+POST|/api/queue|Define or replace a queue: a name, a prompt and the list of strings to run it over
+GET|/api/queue|Every stored queue, newest change first
+GET|/api/queue/{id}|One queue: its prompt, its strings and how its last run went
+POST|/api/queue/{id}/run|Activate it: one model call per string, with each answer returned
+GET|/api/queue/{id}/runs|The runs that queue has made, newest first
+DELETE|/api/queue/{id}|Remove a queue; the runs it already made stay in the log
+## Session gateway
+GET|/api/session/login|Starts a login: 302 to Keycloak with a one-time state; ?next= is where the browser lands afterwards
+GET|/api/session/callback|Where Keycloak returns: exchanges the code, reads the identity, issues the session key and sets the cookie; a stale or reused state is refused with 401
+GET|/api/session/status|Whether the caller is logged in, who, the roles, when the session expires and the csrf token to send back, and the mode the gateway is in (enforce or observe); the key is never included
+POST|/api/session/logout|Ends the session and clears the cookie; idempotent, and it also names the Keycloak logout page
+POST|/api/session/key/rotate|Replaces the session key and returns the new one once; the retired key stops resolving immediately
+GET|/api/session/sessions|Every session, newest first, with its user, Keycloak session id, expiry and revocation state. Administrators only
+DELETE|/api/session/sessions/{id}|Revokes one session; every later request with its key is refused with the reason
+GET|/api/session/audit|The trail: logins, refusals, expiries, logouts, rotations and revocations, with counts per outcome; filter with user and outcome
+GET|/internal/session/validate|What nginx asks before it proxies anything: needs X-Internal-Token, answers 200 with the identity, 401 for a bad session, and in observe mode 200 with the user or anonymous so nothing is refused; nginx answers 404 for /internal
+## Custom tools
+GET|/api/tools|Every tool in the registry, the seeded curl request first, then service-health, recent-telemetry and es-cli
+GET|/api/tools/{id}|One tool: its verb, its url with the placeholders still in it, its headers and its body
+POST|/api/tools|Define or replace one tool: the id is the slug of the name, the verb defaults to GET, and the url must be http or https
+POST|/api/tools/{id}/run|Make the request: the placeholders are filled from args, an arg the tool does not name is appended to the url as a query parameter, then the answer reports the status, the time and the body
+POST|/api/tools/es-cli/run|The schema-aware Elasticsearch CLI through its HTTP wrapper: args is the CLI's own argument string, read-only flags only, and --es-url is refused
+DELETE|/api/tools/{id}|Remove one tool; a seeded tool answers 409 and stays
 ## Cores
 GET|/api/cores|Index, label, document count, vector readiness and width
 GET|/api/cores/{name}/mapping|The dense_vector field of one core, or 404
@@ -86,15 +113,15 @@ POST|/api/scroll|Open a cursor on an index: the first page, the total and the sc
 POST|/api/scroll/next|The next page of an open cursor, one call per page until a page comes back empty
 POST|/api/scroll/clear|Release a cursor early, so the cluster drops the snapshot it holds
 ## Ingest
-POST|/api/ingest|Build a core from topics: expand, wide net, tag, embed and bulk index
-POST|/api/ingest/jobs|The same ingest as a background job, 202 with an id to poll
+POST|/api/ingest|Build a core from topics: expand, one search per expanded term, tag, embed and bulk index. relevanceCheck scores the merged matches against the original query and drops what falls below relevanceThreshold
+POST|/api/ingest/jobs|The same ingest as a background job, relevance pass included, 202 with an id to poll
 GET|/api/ingest/jobs|Every job, newest first
 GET|/api/ingest/jobs/{id}|One job with its counts and its log lines
 DELETE|/api/ingest/jobs/{id}|Cancel a running job
 GET|/api/ingest/log|One entry per successful ingest, with the request and what it created
 ## File ingestion
 POST|/api/ingest/file|Upload a file: records read, mapping inferred, index written in batches
-POST|/api/ingest/http|Import a file that already lives at a url, streamed in as SSE frames
+POST|/api/ingest/http|Import a file that already lives at a url: one JSON object, or SSE frames with stream=true
 GET|/api/ingest/imports|The import ledger, newest first
 ## S3
 POST|/api/ingest/s3|Import objects out of a bucket, one tenant at a time
@@ -379,8 +406,9 @@ toggleLive();
                 .append("A GET path opens its answer directly; every row carries a ")
                 .append("<span class=\"try\">TEST</span> link that loads the request into the tester ")
                 .append("below, so a call can be sent from this page. ")
-                .append("<a href=\"/api/help\">/api/help</a> prints the same calls as copy-paste curl ")
-                .append("commands, <a href=\"/api/health\">/api/health</a> reports both dependencies, ")
+                .append("<a href=\"/api/help\">/api/help</a> answers the same calls as JSON, and ")
+                .append("<a href=\"/api/help?format=text\">format=text</a> prints them as copy-paste ")
+                .append("curl commands, <a href=\"/api/health\">/api/health</a> reports both dependencies, ")
                 .append("and <a href=\"/api/telemetry\">/api/telemetry</a> reads the usage records the ")
                 .append("<code>ws://localhost:8080/ws/telemetry</code> socket streams live. The ")
                 .append("Live telemetry panel under the tester puts every completed model call on top ")

@@ -10,7 +10,7 @@ Does the service answer, and does it see both dependencies?
 | GET | `/chat` | - | The chat page: a selector for the LLM endpoint index, a voice selector over the persona registry, a picker over the stored conversations and a new conversation button. The answer streams from POST /api/chat/stream and the finished pair is stored with reply=false; the newest thread is reopened on load |
 | GET | `/api/health` | - | Ollama and Elasticsearch reachability, plus the core count |
 | GET | `/api/models` | - | The model ids the host serves |
-| GET | `/api/help` | core, query | The whole scripted sequence as eighteen numbered blocks, one curl command per line, addressed to the host it was asked from — block 15 runs all thirty pipelines |
+| GET | `/api/help` | core, query, format | The whole scripted sequence as JSON: twenty-one numbered blocks, each call with its command, its verb and its path, addressed to the host it was asked from; format=text answers the curl sheet. Block 15 runs all thirty pipelines, block 18 is the session flow, block 19 the tool registry |
 
 ## The same calls as curl
 

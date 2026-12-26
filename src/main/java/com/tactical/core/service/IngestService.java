@@ -17,11 +17,15 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
- * Core ingestion: expand a topic into terms, search every source index with a wide net, tag
- * each document, embed it and bulk index it into the core.
+ * Core ingestion: expand a topic into terms, search every source index once per term, merge the
+ * matches, optionally score them against the topic as it was asked, tag each document, embed it
+ * and bulk index it into the core.
  */
 @Service
 public class IngestService {
+
+    /** A run that embeds stops collecting here: every document costs one model call. */
+    private static final int EMBED_HIT_LIMIT = 500;
 
     private static final class Doc {
         String key;
@@ -39,16 +43,18 @@ public class IngestService {
     private final EmbeddingService embeddings;
     private final TacticalProperties props;
     private final ObjectMapper mapper;
+    private final RelevanceService relevance;
 
-    /** Wires both hosts, the core metadata, the embedding model and the JSON mapper. */
+    /** Wires both hosts, the core metadata, the embedding model, the JSON mapper and the relevance pass. */
     public IngestService(EsClient es, OllamaClient ollama, IndexService index, EmbeddingService embeddings,
-                         TacticalProperties props, ObjectMapper mapper) {
+                         TacticalProperties props, ObjectMapper mapper, RelevanceService relevance) {
         this.es = es;
         this.ollama = ollama;
         this.index = index;
         this.embeddings = embeddings;
         this.props = props;
         this.mapper = mapper;
+        this.relevance = relevance;
     }
 
     /** Expands each topic, harvests matches, embeds them and bulk indexes the core. */
@@ -78,6 +84,12 @@ public class IngestService {
                     : "Vector field NOT added: " + ensured.error());
         }
 
+        boolean relevanceCheck = Boolean.TRUE.equals(request.relevanceCheck());
+        double threshold = request.relevanceThreshold() == null
+                ? RelevanceService.DEFAULT_THRESHOLD
+                : Math.min(Math.max(request.relevanceThreshold(), 0.0), 1.0);
+        int filtered = 0;
+
         Map<String, Doc> collected = new LinkedHashMap<>();
         for (String raw : queries) {
             String query = raw == null ? "" : raw.trim();
@@ -85,17 +97,71 @@ public class IngestService {
                 continue;
             }
             List<String> terms = expand ? expandQuery(query, log) : List.of(query);
-            List<Doc> found = wideNet(sourceIndices, terms, wideNet);
+            // Every expanded term is searched on its own, so a term that returns a great many
+            // documents cannot crowd the others out of one shared result page. The matches are
+            // merged on their address, so a document hit by three terms is kept once
+            Map<String, Doc> found = new LinkedHashMap<>();
+            for (String term : terms) {
+                int before = found.size();
+                for (Doc doc : searchTerm(sourceIndices, term, wideNet)) {
+                    found.putIfAbsent(doc.key, doc);
+                }
+                log.add("  \"" + term + "\": " + (found.size() - before) + " new");
+            }
+            List<Doc> matches = new ArrayList<>(found.values());
+
+            // The optional relevance pass: the combined matches are scored against the topic the
+            // caller asked for - the query before it was expanded - and only what clears the
+            // threshold goes on to be tagged and indexed
+            if (relevanceCheck && !matches.isEmpty()) {
+                List<RelevanceService.Item> items = new ArrayList<>();
+                for (Doc doc : matches) {
+                    items.add(new RelevanceService.Item(doc.key, doc.title, doc.snippet));
+                }
+                RelevanceService.Scored scored = relevance.score(query, items);
+                if (scored.failures() > 0) {
+                    log.add("  " + scored.failures() + " documents could not be scored - kept rather than dropped");
+                }
+                List<Doc> passing = new ArrayList<>();
+                for (Doc doc : matches) {
+                    Double score = scored.scores().get(doc.key);
+                    if (score == null || score >= threshold) {
+                        passing.add(doc);
+                    }
+                }
+                filtered += matches.size() - passing.size();
+                log.add("  relevance (min " + threshold + "): " + passing.size() + " kept, "
+                        + (matches.size() - passing.size()) + " filtered");
+                matches = passing;
+            }
+
             int added = 0;
-            for (Doc doc : found) {
+            for (Doc doc : matches) {
                 if (collected.containsKey(doc.key)) {
                     continue;
                 }
-                doc.tags.addAll(Keywords.top(doc.snippet, 3));
+                // Five of the document's own keywords: a document matched on real content clears
+                // the four-tag bar synthesis sets, while a thin snippet still stays below it
+                doc.tags.addAll(Keywords.top(doc.snippet, 5));
                 collected.put(doc.key, doc);
                 added++;
             }
-            log.add("[" + query + "] " + found.size() + " matched, " + added + " new");
+            log.add("[" + query + "] " + matches.size() + " matched, " + added + " new");
+        }
+
+        // Embedding is one model call per document, so a run that asks for vectors stops at 500
+        // hits: a wide net over a dozen expanded terms would otherwise mean thousands of calls
+        if (withVectors && collected.size() > EMBED_HIT_LIMIT) {
+            Map<String, Doc> capped = new LinkedHashMap<>();
+            for (Map.Entry<String, Doc> entry : collected.entrySet()) {
+                if (capped.size() >= EMBED_HIT_LIMIT) {
+                    break;
+                }
+                capped.put(entry.getKey(), entry.getValue());
+            }
+            log.add("Embedding: limited to the first " + EMBED_HIT_LIMIT + " of " + collected.size()
+                    + " hits, because every document costs one model call");
+            collected = capped;
         }
 
         // The tags are the document's own keywords, never the query: a document whose snippet
@@ -141,7 +207,7 @@ public class IngestService {
         }
         int[] counts = bulk(indexName, changed);
         log.add("Indexed " + counts[0] + ", rejected " + counts[1] + ", vectors " + vectors);
-        return new IngestResult(indexName, log, counts[0], counts[1], vectors);
+        return new IngestResult(indexName, log, counts[0], counts[1], vectors, filtered);
     }
 
     /** Asks the model for synonyms and sub-fields; a failure falls back to the plain query. */
@@ -179,20 +245,14 @@ public class IngestService {
         }
     }
 
-    /** Searches every source index at once and normalises the hits into documents. */
-    private List<Doc> wideNet(List<String> sourceIndices, List<String> terms, int limit) {
-        List<String> cleaned = new ArrayList<>();
-        for (String term : terms) {
-            String value = Keywords.cleanTerm(term);
-            if (!value.isBlank()) {
-                cleaned.add(value);
-            }
-        }
-        if (cleaned.isEmpty()) {
+    /** Searches every source index for one term and normalises the hits into documents. */
+    private List<Doc> searchTerm(List<String> sourceIndices, String term, int limit) {
+        String cleaned = Keywords.cleanTerm(term);
+        if (cleaned.isBlank()) {
             return List.of();
         }
         Map<String, Object> queryString = new LinkedHashMap<>();
-        queryString.put("query", String.join(" OR ", cleaned));
+        queryString.put("query", cleaned);
         queryString.put("default_operator", "OR");
         queryString.put("fuzziness", "AUTO");
         Map<String, Object> body = new LinkedHashMap<>();

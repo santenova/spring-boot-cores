@@ -6,12 +6,23 @@
 #
 #   ask        one request (POST /api/rag/chat) instead of a search and then a synthesis
 #   pipeline   one request for a whole multi-step run instead of one per step
-#   ingest     the synchronous call, so there is no job to poll
+#   ingest     the synchronous call, so there is no job to poll; --watch follows a job instead
+#   import     the streamed url and bucket imports, drawn as a progress bar while they run
 #   export     pages an index with /api/scroll, so the 10,000 document export cap never applies
+#
+# Output is coloured when it is a terminal (TACTICAL_COLOR=auto|always|never, or --no-color), and a
+# long call draws a tqdm-shaped progress bar on stderr, so a pipe into jq stays clean
+# (TACTICAL_PROGRESS=auto|always|never, or --no-progress).
 #
 # Configure it once, in your shell or in ~/.bashrc:
 #   export TACTICAL_BASE=http://localhost:8080
 #   export TACTICAL_KEY=tac_...        # only when tactical.security.enabled=true
+#
+# With the session gateway on (SESSION_ENABLED=true) every call needs the Keycloak session a browser
+# would have, so the CLI takes one itself: scripts/session.sh, next to this script, drives the login
+# with the seeded test user and the key it gets is sent as a bearer token. Nothing has to be set for
+# that. TACTICAL_SESSION or --session names a session key to use instead of logging in, and a key or
+# a session that is already set is never replaced.
 #
 # Usage:
 #   scripts/tactical health
@@ -22,7 +33,13 @@
 #   scripts/tactical route "which species take up microplastics fastest?"
 #   scripts/tactical pipeline list
 #   scripts/tactical pipeline run hybrid-cited-answer "microplastics in marine food webs"
-#   scripts/tactical ingest "microplastics in marine food webs" --core verify
+#   scripts/tactical ingest "microplastics in marine food webs" --core verify --relevance
+#   scripts/tactical ingest "microplastics in marine food webs" --core verify --watch
+#   scripts/tactical jobs
+#   scripts/tactical import url https://example.com/data.json --index orders
+#   scripts/tactical import s3 --prefix exports/
+#   scripts/tactical queue new summary-creation --prompt "create a summary" --items @topics.txt
+#   scripts/tactical queue run summary-creation
 #   scripts/tactical export verify --out verify.ndjson
 #   scripts/tactical usage
 #   scripts/tactical keys
@@ -35,40 +52,210 @@ set -uo pipefail
 
 BASE="${TACTICAL_BASE:-http://localhost:8080}"
 KEY="${TACTICAL_KEY:-}"
+SESSION="${TACTICAL_SESSION:-}"
+AUTH_DONE=0
 TIMEOUT="${TACTICAL_TIMEOUT:-180}"
+COLOR="${TACTICAL_COLOR:-auto}"
+PROGRESS="${TACTICAL_PROGRESS:-auto}"
 RAW=0
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-die() { printf 'tactical: %s\n' "$*" >&2; exit 1; }
+C_RESET=""; C_DIM=""; C_BOLD=""; C_OK=""; C_BAD=""; C_WARN=""; C_ACCENT=""; C_BAR=""
+PROGRESS_ON=0
+PROGRESS_T0=0
+SPIN=0
 
-# --- one request layer: gzip, a bounded wait, the key only when one is configured ----------
+die() { printf '%stactical: %s%s\n' "$C_BAD" "$*" "$C_RESET" >&2; exit 1; }
+note() { printf '%s%s%s\n' "$C_DIM" "$*" "$C_RESET" >&2; }
+
+# --- colour and the progress meters ------------------------------------------------------
+set_colors() {
+  local on=0
+  case "$COLOR" in
+    always|1|yes) on=1 ;;
+    never|0|no) on=0 ;;
+    *) if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then on=1; fi ;;
+  esac
+  export TACTICAL_RENDER_COLOR="$on"
+  [ "$on" = 1 ] || return 0
+  C_RESET=$'\033[0m'
+  C_DIM=$'\033[2m'
+  C_BOLD=$'\033[1m'
+  C_OK=$'\033[32m'
+  C_BAD=$'\033[31m'
+  C_WARN=$'\033[33m'
+  C_ACCENT=$'\033[36m'
+  C_BAR=$'\033[36m'
+}
+
+# The bar is drawn on stderr only, and only when a person is watching: a pipe or --json gets the
+# answer alone, so nothing has to be stripped afterwards.
+set_progress() {
+  case "$PROGRESS" in
+    always|1|yes) PROGRESS_ON=1 ;;
+    never|0|no) PROGRESS_ON=0 ;;
+    *) if [ -t 2 ] && [ "$RAW" = 0 ]; then PROGRESS_ON=1; else PROGRESS_ON=0; fi ;;
+  esac
+}
+
+progress_start() { PROGRESS_T0=$SECONDS; }
+progress_clear() { [ "$PROGRESS_ON" = 1 ] && printf '\r\033[K' >&2; return 0; }
+
+bar() { # bar <label> <done> <total> [note]
+  [ "$PROGRESS_ON" = 1 ] || return 0
+  local label="$1" done="${2:-0}" total="${3:-0}" extra="${4:-}"
+  local pct=0 filled=0 i fill="" void=""
+  if [ "$total" -gt 0 ] 2>/dev/null; then
+    pct=$(( done * 100 / total ))
+    filled=$(( done * 26 / total ))
+  fi
+  for (( i = 0; i < filled; i++ )); do fill+="█"; done
+  for (( i = filled; i < 26; i++ )); do void+="░"; done
+  local el=$(( SECONDS - PROGRESS_T0 ))
+  local clock rate=""
+  clock=$(printf '%02d:%02d' $(( el / 60 )) $(( el % 60 )))
+  if [ "$done" -gt 0 ] && [ "$el" -gt 0 ]; then
+    rate=$(awk -v d="$done" -v e="$el" 'BEGIN { printf "%.1f/s", d / e }')
+  fi
+  printf '\r  %s%-12s%s %s%3d%%%s %s%s%s%s%s %s%s/%s%s %s%s%s%s' \
+    "$C_DIM" "$label" "$C_RESET" \
+    "$C_BOLD" "$pct" "$C_RESET" \
+    "$C_BAR" "$fill" "$C_DIM" "$void" "$C_RESET" \
+    "$C_BOLD" "$done" "$total" "$C_RESET" \
+    "$C_DIM" "$clock" "$rate" "$C_RESET" >&2
+  [ -n "$extra" ] && printf ' %s%s%s' "$C_DIM" "$extra" "$C_RESET" >&2
+  return 0
+}
+
+spin() { # spin <label> <note>  - the indeterminate meter, for a call with no known total
+  [ "$PROGRESS_ON" = 1 ] || return 0
+  local marks='|/-\'
+  local idx=$(( SPIN % 4 ))
+  SPIN=$(( SPIN + 1 ))
+  printf '\r  %s%-12s%s %s%s%s %s%s%s' "$C_DIM" "$1" "$C_RESET" \
+    "$C_ACCENT" "${marks:$idx:1}" "$C_RESET" "$C_DIM" "${2:-}" "$C_RESET" >&2
+  return 0
+}
+
+# --- the request layer: gzip, a bounded wait, and only the credential that is configured ------
+# The login library the other scripts share, sourced once so the CLI logs in the same way. It is
+# sourced in this shell, not run, because the key it gets has to land in this process.
+SESSION_LIB="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/session.sh"
+if [ -f "$SESSION_LIB" ]; then . "$SESSION_LIB"; fi
+
+# The gateway's session, taken once and only when nothing was given: with SESSION_ENABLED=false the
+# probe answers that it is off and nothing else happens, and a key or a session that is already set
+# is never replaced.
+ensure_auth() {
+  [ "$AUTH_DONE" = 1 ] && return 0
+  AUTH_DONE=1
+  if [ -z "$SESSION" ] && [ -z "$KEY" ] && declare -F session_login >/dev/null 2>&1; then
+    session_login "$BASE" || true
+    SESSION="${SESSION_KEY:-}"
+  fi
+}
+
 call() { # call <method> <path> [json body]
   local method="$1" path="$2" body="${3:-}"
+  ensure_auth
   local args=(-sS --compressed --max-time "$TIMEOUT" -X "$method" "$BASE$path" -H 'Accept: application/json')
   [ -n "$KEY" ] && args+=(-H "X-API-Key: $KEY")
+  [ -n "$SESSION" ] && args+=(-H "Authorization: Bearer $SESSION")
   [ -n "$body" ] && args+=(-H 'Content-Type: application/json' --data-binary "$body")
   command curl "${args[@]}"
 }
 
-json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+# The same call, but the answer is kept open: the import endpoints write SSE frames as they work,
+# which is what the progress bars are drawn from.
+call_stream() { # call_stream <path>
+  ensure_auth
+  local args=(-sS -N --max-time "$TIMEOUT" -X POST "$BASE$1" -H 'Accept: text/event-stream')
+  [ -n "$KEY" ] && args+=(-H "X-API-Key: $KEY")
+  [ -n "$SESSION" ] && args+=(-H "Authorization: Bearer $SESSION")
+  command curl "${args[@]}"
+}
 
-json_array() { # json_array a,b -> ["a","b"]
-  printf '%s' "$1" | awk -F, '{ printf "["; for (i = 1; i <= NF; i++) printf "%s\"%s\"", (i > 1 ? "," : ""), $i; printf "]" }'
+urlenc() { python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+
+# One field of an SSE frame: "phase":"download" -> download
+field() { grep -o "\"$2\": *\"[^\"]*\"" <<< "$1" | head -1 | cut -d'"' -f4; }
+# One number of an SSE frame: "bytes":524288 -> 524288
+number() { grep -o "\"$2\": *[0-9]*" <<< "$1" | head -1 | cut -d: -f2 | tr -d '[:space:]'; }
+
+human() {
+  awk -v b="${1:-0}" 'BEGIN { split("B KB MB GB TB", u, " "); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } if (i == 1) printf "%d %s", b, u[i]; else printf "%.1f %s", b, u[i] }'
+}
+
+# A JSON body without a single escaped quote: key=value is a string, key@=a,b a list, key@@=file a
+# list read from a file, key#=N a number, key%=X a decimal, key?=true a boolean.
+payload() { # payload key=value ...
+  python3 - "$@" <<'PY'
+import json
+import sys
+
+out = {}
+for item in sys.argv[1:]:
+    key, _, value = item.partition("=")
+    if key.endswith("@@"):
+        with open(value, encoding="utf-8") as handle:
+            out[key[:-2]] = [line.strip() for line in handle if line.strip()]
+    elif key.endswith("@"):
+        out[key[:-1]] = [part for part in value.split(",") if part]
+    elif key.endswith("#"):
+        out[key[:-1]] = int(value)
+    elif key.endswith("%"):
+        out[key[:-1]] = float(value)
+    elif key.endswith("?"):
+        out[key[:-1]] = value.lower() in ("1", "true", "yes", "on")
+    else:
+        out[key] = value
+print(json.dumps(out))
+PY
 }
 
 # --- the tables: one Python program, so a view is a function, not a sed expression ----------
-render() { # render <view> <file> [out file]
+render() { # render <view> <file> [extra]
   python3 - "$@" <<'PY'
 import json
+import os
 import sys
 
 view = sys.argv[1]
 path = sys.argv[2]
 extra = sys.argv[3] if len(sys.argv) > 3 else ""
+COLOR = os.environ.get("TACTICAL_RENDER_COLOR") == "1"
 
 with open(path, encoding="utf-8") as handle:
     data = json.load(handle)
+
+
+def paint(code, text):
+    return "\033[" + code + "m" + str(text) + "\033[0m" if COLOR else str(text)
+
+
+def ok(text):
+    return paint("32", text)
+
+
+def bad(text):
+    return paint("31", text)
+
+
+def warn(text):
+    return paint("33", text)
+
+
+def dim(text):
+    return paint("2", text)
+
+
+def head(text):
+    return paint("1", text)
+
+
+def accent(text):
+    return paint("36", text)
 
 
 def clip(text, width=72):
@@ -81,89 +268,109 @@ def answer_of(d):
     return answer.strip() or json.dumps(d, indent=2, ensure_ascii=False)[:1200]
 
 
+def rows_of(d, *keys):
+    if isinstance(d, list):
+        return d
+    for key in keys:
+        value = d.get(key)
+        if isinstance(value, list):
+            return value
+    return []
+
+
 def health(d):
-    up = lambda value: "UP" if value else "DOWN"
-    print(f"ollama         {up(d.get('ollama'))}   models {d.get('models', '-')}")
-    print(f"elasticsearch  {up(d.get('elasticsearch'))}   cores {d.get('cores', '-')}")
-    print(f"personas       {d.get('personas', 0)}")
+    def label(text):
+        return dim(f"{text:<14}")
+
+    print(f"  {label('ollama')} {ok('UP') if d.get('ollama') else bad('DOWN')}   models {accent(d.get('models', '-'))}")
+    print(f"  {label('elasticsearch')} {ok('UP') if d.get('elasticsearch') else bad('DOWN')}   cores {accent(d.get('cores', '-'))}")
+    print(f"  {label('personas')} {accent(d.get('personas', 0))}")
     for name in ("ollamaError", "elasticError"):
         if d.get(name):
-            print(f"{name}: {clip(d[name], 100)}")
+            print(warn(f"  {name}: {clip(d[name], 100)}"))
 
 
 def cores(d):
     if not d:
-        print('no cores yet: scripts/tactical ingest "a topic" --core verify')
+        print(dim('no cores yet: scripts/tactical ingest "a topic" --core verify'))
         return
-    print(f"{'index':38}{'documents':>10}  vectors  dims")
+    print(head(f"{'index':38}{'documents':>10}  {'vectors':8}dims"))
     for row in d:
-        print(f"{row.get('index', ''):38}{row.get('documents', 0):>10}  "
-              f"{'yes' if row.get('hasVectors') else 'no':7}  {row.get('dims', '-')}")
+        cell = f"{'yes' if row.get('hasVectors') else 'no':<8}"
+        cell = ok(cell) if row.get("hasVectors") else dim(cell)
+        print(f"  {row.get('index', ''):38}{row.get('documents', 0):>10}  {cell}{row.get('dims', '-')}")
 
 
 def search(d):
     hits = d.get("hits") or []
-    print(f"{d.get('total', len(hits))} hits in {d.get('tookMs', '?')} ms")
+    print(f"{head(d.get('total', len(hits)))} hits in {accent(d.get('tookMs', '?'))} ms")
     if d.get("scopeNote"):
-        print(f"note: {d['scopeNote']}")
-    for number, hit in enumerate(hits, 1):
+        print(warn(f"note: {d['scopeNote']}"))
+    for position, hit in enumerate(hits, 1):
         where = f"{hit.get('index', '')}/{hit.get('id', '')}"
         title = hit.get("title") or hit.get("snippet") or ""
-        print(f"{number:>3}  {float(hit.get('score') or 0):>8.4f}  {clip(where, 32):32}  {clip(title)}")
+        score = float(hit.get("score") or 0)
+        print(f"{dim(f'{position:>3}')}  {accent(f'{score:>8.4f}')}  {clip(where, 32):32}  {clip(title)}")
 
 
 def ask(d):
     print(answer_of(d))
     print()
-    print(f"{len(d.get('sources') or [])} sources · persona {d.get('persona') or '-'} · "
-          f"{d.get('model', '?')} · {d.get('tookMs', '?')} ms")
+    print(dim(f"{len(d.get('sources') or [])} sources · persona {d.get('persona') or '-'} · "
+              f"{d.get('model', '?')} · {d.get('tookMs', '?')} ms"))
 
 
 def chat(d):
     print(answer_of(d))
     print()
-    print(f"{d.get('model', '?')} · persona {d.get('persona') or '-'} · {d.get('timeMs', '?')} ms")
+    print(dim(f"{d.get('model', '?')} · persona {d.get('persona') or '-'} · {d.get('timeMs', '?')} ms"))
 
 
 def route(d):
-    print(f"{d.get('name') or d.get('persona') or 'no match'}  ({d.get('persona') or '-'})")
+    name = d.get("name") or d.get("persona") or "no match"
+    print(f"{head(name)}  {dim('(' + str(d.get('persona') or '-') + ')')}")
     if d.get("reason"):
-        print(f"reason: {clip(d['reason'], 100)}")
+        print(dim(f"reason: {clip(d['reason'], 100)}"))
     print()
     print(answer_of(d))
 
 
 def pipelines(d):
-    rows = d.get("pipelines") or d.get("items") or d.get("data") or []
-    print(f"{len(rows)} pipelines stored")
+    rows = rows_of(d, "pipelines", "items", "data")
+    print(f"{head(len(rows))} pipelines stored")
     for row in rows:
         steps = len(row.get("steps") or [])
         word = "step " if steps == 1 else "steps"
-        print(f"  {str(row.get('id', '')):26} {steps:>2} {word}  {clip(row.get('name', ''), 52)}")
+        ident = str(row.get("id", "-"))
+        print(f"  {accent(f'{ident:26}')} {steps:>2} {word}  {clip(row.get('name', ''), 52)}")
 
 
 def run(d):
-    state = "ok" if d.get("ok") else "FAILED"
-    print(f"{d.get('id', '?')}  {state}  {d.get('tookMs', '?')} ms  {d.get('hits', '-')} hits")
+    state = ok("ok") if d.get("ok") else bad("FAILED")
+    print(f"{head(str(d.get('id', '?')))}  {state}  {accent(d.get('tookMs', '?'))} ms  {d.get('hits', '-')} hits")
     for step in d.get("steps") or []:
-        mark = "ok  " if step.get("ok") else "FAIL"
-        print(f"  {mark} {str(step.get('step', '')):4} {str(step.get('type', '')):12} "
-              f"{str(step.get('ms', '?')):>7} ms  {clip(step.get('summary', ''), 52)}")
+        mark = ok("ok  ") if step.get("ok") else bad("FAIL")
+        ident = str(step.get("step", ""))
+        kind = str(step.get("type", ""))
+        millis = str(step.get("ms", "?"))
+        print(f"  {mark} {ident:4} {kind:12} {millis:>7} ms  {clip(step.get('summary', ''), 52)}")
         if step.get("error"):
-            print(f"       {clip(step['error'], 96)}")
+            print(bad(f"       {clip(step['error'], 96)}"))
     print()
     print(answer_of(d))
 
 
 def ingest(d):
-    print(f"indexed {d.get('indexed', 0)}   failed {d.get('failed', 0)}   vectors {d.get('vectors', 0)}")
+    failed = d.get("failed", 0) or 0
+    failed_text = bad(failed) if failed else dim(failed)
+    print(f"indexed {accent(d.get('indexed', 0))}   failed {failed_text}   vectors {accent(d.get('vectors', 0))}")
     for line in (d.get("log") or [])[-5:]:
-        print(f"  {clip(line, 110)}")
+        print(dim(f"  {clip(line, 110)}"))
 
 
 def usage(d):
-    print(f"{d.get('calls', 0)} calls   {d.get('prompt_tokens', 0)} in   "
-          f"{d.get('completion_tokens', 0)} out   {d.get('total_tokens', 0)} tokens")
+    print(f"{head(d.get('calls', 0))} calls   {accent(d.get('prompt_tokens', 0))} in   "
+          f"{accent(d.get('completion_tokens', 0))} out   {accent(d.get('total_tokens', 0))} tokens")
     for row in d.get("models") or []:
         print(f"  {clip(row.get('model', ''), 40):40} {row.get('calls', 0):>6} calls  "
               f"{row.get('total_tokens', 0):>10} tokens")
@@ -173,31 +380,134 @@ def usage(d):
     budget = d.get("budget") or {}
     if budget:
         cap = budget.get("dailyTokens") or 0
-        print(f"budget {budget.get('endpoint', '?')}: {budget.get('used', 0)} of "
-              f"{cap or 'no cap'} tokens today ({budget.get('mode', 'warn')})")
+        line = (f"budget {budget.get('endpoint', '?')}: {budget.get('used', 0)} of "
+                f"{cap or 'no cap'} tokens today ({budget.get('mode', 'warn')})")
+        print(warn(line) if budget.get("blocked") or budget.get("exceeded") else dim(line))
 
 
 def keys(d):
-    print(f"required {d.get('required')} · header {d.get('header')}")
+    print(f"required {head(d.get('required'))} · header {accent(d.get('header'))}")
     for row in d.get("keys") or []:
-        print(f"  {str(row.get('id', '')):14} {clip(row.get('name', ''), 22):22} "
+        print(f"  {accent(f'{str(row.get(chr(105) + chr(100), chr(45))):14}')} {clip(row.get('name', ''), 22):22} "
               f"{str(row.get('perMinute', 0)):>5}/min  {row.get('calls', 0):>7} calls  "
               f"{row.get('tokens', 0):>10} tokens")
 
 
 def key(d):
-    print(d.get("key", ""))
+    print(accent(d.get("key", "")))
     print()
-    print(f"{d.get('name', '')} · {d.get('perMinute', 0)} calls a minute · {d.get('note', '')}")
+    print(dim(f"{d.get('name', '')} · {d.get('perMinute', 0)} calls a minute · {d.get('note', '')}"))
 
 
 def personas(d):
-    rows = d if isinstance(d, list) else (d.get("personas") or d.get("items") or d.get("data") or [])
-    print(f"{len(rows)} personas")
+    rows = rows_of(d, "personas", "items", "data")
+    print(f"{head(len(rows))} personas")
     for row in rows[:20]:
-        print(f"  {str(row.get('id', '')):34} {clip(row.get('name', ''), 40)}")
+        ident = str(row.get("id", "-"))
+        print(f"  {accent(f'{ident:34}')} {clip(row.get('name', ''), 40)}")
     if len(rows) > 20:
-        print(f"  ... {len(rows) - 20} more")
+        print(dim(f"  ... {len(rows) - 20} more"))
+
+
+def jobs(d):
+    rows = rows_of(d, "jobs", "items", "data")
+    if not rows:
+        print(dim('no ingest jobs yet: scripts/tactical ingest "a topic" --watch'))
+        return
+    print(head(f"{'id':10}{'status':12}{'core':18}{'indexed':>9}{'failed':>8}  submitted"))
+    for row in rows:
+        status = str(row.get("status") or "")
+        cell = f"{status:<11}"
+        if status == "done":
+            cell = ok(cell)
+        elif status in ("failed", "cancelled"):
+            cell = bad(cell)
+        else:
+            cell = warn(cell)
+        ident = str(row.get("id", "-"))
+        print(f"  {accent(f'{ident:8}')} {cell}"
+              f"{str(row.get('coreName', '')):18}{row.get('indexed', 0):>9}{row.get('failed', 0):>8}  "
+              f"{dim(clip(row.get('submittedAt', ''), 19))}")
+
+
+def job(d):
+    status = str(d.get("status") or "")
+    state = ok(status) if status == "done" else (bad(status) if status in ("failed", "cancelled") else warn(status))
+    print(f"{head(str(d.get('id', '')))}  {state}  core {accent(d.get('coreName', ''))}")
+    print(f"indexed {accent(d.get('indexed', 0))}   failed {accent(d.get('failed', 0))}   "
+          f"vectors {accent(d.get('vectors', 0))}")
+    if d.get("error"):
+        print(bad(f"error: {clip(d['error'], 110)}"))
+    for line in (d.get("log") or [])[-8:]:
+        print(dim(f"  {clip(line, 110)}"))
+
+
+def imports(d):
+    if d.get("profile"):
+        print(f"{head('s3')} {accent(d.get('profile'))}  objects {d.get('objects', 0)}  "
+              f"documents {d.get('documents', 0)}  indexed {accent(d.get('indexed', 0))}  "
+              f"failed {accent(d.get('failed', 0))}")
+        if d.get("indexPrefix"):
+            print(dim(f"index prefix {d['indexPrefix']}"))
+    else:
+        print(f"{head('http')} {accent(d.get('index', ''))}  documents {d.get('documents', 0)}  "
+              f"indexed {accent(d.get('indexed', 0))}  failed {accent(d.get('failed', 0))}")
+        if d.get("url"):
+            print(dim(f"{d['url']}  {d.get('contentType', '')}  {d.get('bytes', 0)} bytes"))
+    warnings = d.get("warnings")
+    if isinstance(warnings, str) and warnings:
+        print(warn(clip(warnings, 120)))
+    for row in rows_of(d, "errors"):
+        print(bad(f"  {clip(row, 110)}"))
+    for line in (d.get("log") or [])[-4:]:
+        print(dim(f"  {clip(line, 110)}"))
+
+
+def queues(d):
+    rows = rows_of(d, "queues", "items", "data")
+    if not rows:
+        print(dim('no queues yet: tactical queue new summary-creation --prompt "..." --items a,b'))
+        return
+    print(head(f"{'id':26}{'items':>6}  {'last run':18}prompt"))
+    for row in rows:
+        ok_count = row.get("last_ok")
+        bad_count = row.get("last_failed")
+        if ok_count is None:
+            last = dim("-")
+        elif bad_count:
+            last = warn(f"{ok_count} ok, {bad_count} failed")
+        else:
+            last = ok(f"{ok_count} ok")
+        ident = str(row.get("id", "-"))
+        print(f"  {accent(f'{ident:26}')}{row.get('item_count', 0):>6}  "
+              f"{last:18}{clip(row.get('prompt', ''), 48)}")
+
+
+def queue(d):
+    print(f"{head(str(d.get('id', '')))}  {d.get('name', '')}  {dim(str(d.get('model', '')))}")
+    print(dim(f"prompt: {clip(d.get('prompt', ''), 110)}"))
+    items = d.get("items") or []
+    print(f"{head(len(items))} strings")
+    for position, item in enumerate(items[:10], 1):
+        print(f"  {dim(f'{position:>3}')}  {clip(item, 100)}")
+    if len(items) > 10:
+        print(dim(f"  ... {len(items) - 10} more"))
+
+
+def qrun(d):
+    failed = d.get("failed", 0) or 0
+    state = ok("ok") if not failed else warn(f"{failed} failed")
+    print(f"{head(str(d.get('id', '')))}  {d.get('ok', 0)} ok, {state}  {accent(d.get('took_ms', '?'))} ms  "
+          f"queue {d.get('queue', '')}")
+    for row in d.get("results") or []:
+        mark = ok("ok  ") if row.get("ok") else bad("FAIL")
+        position = row.get("index", 0)
+        print()
+        print(f"  {mark} {dim(f'{position:>3}')}  {clip(row.get('item', ''), 100)}")
+        if row.get("error"):
+            print(bad(f"        {clip(row['error'], 110)}"))
+        elif row.get("answer"):
+            print(dim(f"        {clip(row['answer'], 140)}"))
 
 
 def page(d):
@@ -205,17 +515,7 @@ def page(d):
     with open(extra, "a", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(len(rows), d.get("scroll_id", ""))
-
-
-def clip(text, width=72):
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= width else text[: width - 1] + "…"
-
-
-def answer_of(d):
-    answer = d.get("answer") or (d.get("result") or {}).get("answer") or ""
-    return answer.strip() or json.dumps(d, indent=2, ensure_ascii=False)[:1200]
+    print(len(rows), d.get("scroll_id", ""), d.get("total", 0))
 
 
 VIEWS = {
@@ -232,6 +532,12 @@ VIEWS = {
     "keys": keys,
     "key": key,
     "personas": personas,
+    "jobs": jobs,
+    "job": job,
+    "import": imports,
+    "queues": queues,
+    "queue": queue,
+    "qrun": qrun,
 }
 
 if view == "page":
@@ -262,9 +568,8 @@ cmd_cores() {
 cmd_search() {
   local question="${ARGS[1]:-}"
   [ -n "$question" ] || die 'usage: tactical search "query" [--mode text|knn|hybrid] [--k N] [--tags a,b]'
-  local body="{\"query\":\"$(json_str "$question")\",\"mode\":\"$MODE\",\"k\":$K"
-  [ -n "$TAGS" ] && body="$body,\"tags\":$(json_array "$TAGS")"
-  body="$body}"
+  local body
+  body=$(payload "query=$question" "mode=$MODE" "k#$K" "tags@=$TAGS")
   local f="$TMP/search.json"
   call POST /api/search "$body" > "$f"
   [ -s "$f" ] || die "no answer from $BASE"
@@ -276,11 +581,12 @@ cmd_search() {
 cmd_ask() {
   local question="${ARGS[1]:-}"
   [ -n "$question" ] || die 'usage: tactical ask "question" [--persona id] [--mode text|knn|hybrid] [--k N]'
-  local body="{\"query\":\"$(json_str "$question")\",\"mode\":\"$MODE\",\"k\":$K"
-  [ -n "$PERSONA" ] && body="$body,\"persona\":\"$(json_str "$PERSONA")\""
-  body="$body}"
+  local body
+  body=$(payload "query=$question" "mode=$MODE" "k#$K" "persona=$PERSONA")
   local f="$TMP/ask.json"
+  spin "asking" "$MODE search, then a cited answer"
   call POST /api/rag/chat "$body" > "$f"
+  progress_clear
   [ -s "$f" ] || die "no answer from $BASE - is the service up?"
   if [ "$RAW" = 1 ]; then cat "$f"; else render ask "$f"; fi
 }
@@ -288,11 +594,12 @@ cmd_ask() {
 cmd_chat() {
   local prompt="${ARGS[1]:-}"
   [ -n "$prompt" ] || die 'usage: tactical chat "prompt" [--persona marine-biologist]'
-  local body="{\"prompt\":\"$(json_str "$prompt")\""
-  [ -n "$PERSONA" ] && body="$body,\"persona\":\"$(json_str "$PERSONA")\""
-  body="$body}"
+  local body
+  body=$(payload "prompt=$prompt" "persona=$PERSONA")
   local f="$TMP/chat.json"
+  spin "chatting" "waiting for the model"
   call POST /api/chat "$body" > "$f"
+  progress_clear
   [ -s "$f" ] || die "no answer from $BASE - is the service up?"
   if [ "$RAW" = 1 ]; then cat "$f"; else render chat "$f"; fi
 }
@@ -301,21 +608,11 @@ cmd_route() {
   local prompt="${ARGS[1]:-}"
   [ -n "$prompt" ] || die 'usage: tactical route "prompt"'
   local f="$TMP/route.json"
-  call POST /api/personas/route "{\"prompt\":\"$(json_str "$prompt")\"}" > "$f"
+  spin "routing" "matching the prompt to a persona"
+  call POST /api/personas/route "$(payload "prompt=$prompt")" > "$f"
+  progress_clear
   [ -s "$f" ] || die "no answer from $BASE - is the service up?"
   if [ "$RAW" = 1 ]; then cat "$f"; else render route "$f"; fi
-}
-
-cmd_search() {
-  local question="${ARGS[1]:-}"
-  [ -n "$question" ] || die 'usage: tactical search "query" [--mode text|knn|hybrid] [--k N] [--tags a,b]'
-  local body="{\"query\":\"$(json_str "$question")\",\"mode\":\"$MODE\",\"k\":$K"
-  [ -n "$TAGS" ] && body="$body,\"tags\":$(json_array "$TAGS")"
-  body="$body}"
-  local f="$TMP/search.json"
-  call POST /api/search "$body" > "$f"
-  [ -s "$f" ] || die "no answer from $BASE - is the service up?"
-  if [ "$RAW" = 1 ]; then cat "$f"; else render search "$f"; fi
 }
 
 cmd_pipeline() {
@@ -330,7 +627,10 @@ cmd_pipeline() {
       local id="${ARGS[2]:-}"
       [ -n "$id" ] || die 'usage: tactical pipeline run <id> [query]'
       local question="${ARGS[3]:-microplastics in marine food webs and marine conservation}"
-      call POST "/api/pipeline/$id/run" "{\"query\":\"$(json_str "$question")\"}" > "$f"
+      progress_start
+      spin "pipeline" "$id running"
+      call POST "/api/pipeline/$id/run" "$(payload "query=$question")" > "$f"
+      progress_clear
       [ -s "$f" ] || die "no answer from $BASE - is the service up?"
       if [ "$RAW" = 1 ]; then cat "$f"; else render run "$f"; fi
       ;;
@@ -338,42 +638,232 @@ cmd_pipeline() {
   esac
 }
 
+# The synchronous call answers when the core is built, so nothing has to be polled. --watch submits
+# the same work as a job and follows it with a meter instead, which is what a long run wants.
 cmd_ingest() {
   local topic="${ARGS[1]:-}"
-  [ -n "$topic" ] || die 'usage: tactical ingest "topic" [--core name]'
+  [ -n "$topic" ] || die 'usage: tactical ingest "topic" [--core name] [--watch] [--relevance] [--threshold 0.4] [--no-embed]'
+  local body
+  if [ "$RELEVANCE" = 1 ]; then
+    body=$(payload "queries@=$topic" "coreName=$CORE" "embed?=$EMBED" "relevanceCheck?=true" "relevanceThreshold%=$THRESHOLD")
+  else
+    body=$(payload "queries@=$topic" "coreName=$CORE" "embed?=$EMBED")
+  fi
   local f="$TMP/ingest.json"
-  # The synchronous call answers when the core is built, so nothing has to be polled. A run longer
-  # than TACTICAL_TIMEOUT belongs on POST /api/ingest/jobs instead.
-  local body="{\"queries\":[\"$(json_str "$topic")\"],\"coreName\":\"$(json_str "$CORE")\",\"embed\":true}"
+  if [ "$WATCH" = 1 ]; then
+    call POST /api/ingest/jobs "$body" > "$f"
+    [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+    local id
+    id=$(field "$(cat "$f")" id)
+    [ -n "$id" ] || die "the submit answered no job id"
+    note "job $id submitted - following it until it ends"
+    local status="" indexed=0 failed=0
+    progress_start
+    while :; do
+      call GET "/api/ingest/jobs/$id" > "$f"
+      status=$(field "$(cat "$f")" status)
+      indexed=$(number "$(cat "$f")" indexed)
+      failed=$(number "$(cat "$f")" failed)
+      spin "ingesting" "${indexed:-0} indexed, ${failed:-0} failed, $(( SECONDS - PROGRESS_T0 ))s"
+      case "$status" in done|failed|cancelled) break ;; esac
+      sleep 1
+    done
+    progress_clear
+    if [ "$RAW" = 1 ]; then cat "$f"; else render job "$f"; fi
+    [ "$status" = done ] || die "job $id ended ${status:-unknown}"
+    return 0
+  fi
+  note "building $CORE from \"$topic\" - pass --watch to follow a job instead"
   call POST /api/ingest "$body" > "$f"
   [ -s "$f" ] || die "no answer from $BASE - is the service up?"
   if [ "$RAW" = 1 ]; then cat "$f"; else render ingest "$f"; fi
+}
+
+cmd_jobs() {
+  local f="$TMP/jobs.json" id="${ARGS[2]:-}"
+  case "$SUB" in
+    ""|list)
+      call GET /api/ingest/jobs > "$f"
+      [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render jobs "$f"; fi
+      ;;
+    show)
+      [ -n "$id" ] || die 'usage: tactical jobs show <id>'
+      call GET "/api/ingest/jobs/$id" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render job "$f"; fi
+      ;;
+    cancel)
+      [ -n "$id" ] || die 'usage: tactical jobs cancel <id>'
+      call DELETE "/api/ingest/jobs/$id" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render job "$f"; fi
+      ;;
+    *) die "usage: tactical jobs [list | show <id> | cancel <id>]" ;;
+  esac
+}
+
+# The url and bucket imports stream their own progress, so the bar is drawn from the frames the
+# service writes while it works: a fetch, one frame per object or half megabyte, then the totals.
+cmd_import() {
+  case "$SUB" in
+    url|http) cmd_import_url ;;
+    s3|bucket) cmd_import_s3 ;;
+    *) die 'usage: tactical import url <url> [--index name] | tactical import s3 [--prefix p] [--keys a,b] [--profile id]' ;;
+  esac
+}
+
+cmd_import_url() {
+  local url="${ARGS[2]:-}"
+  [ -n "$url" ] || die 'usage: tactical import url <url> [--index name] [--id-field f] [--dry-run]'
+  local q="url=$(urlenc "$url")&stream=true"
+  [ -n "$INDEX" ] && q="$q&index=$(urlenc "$INDEX")"
+  [ -n "$ID_FIELD" ] && q="$q&idField=$(urlenc "$ID_FIELD")"
+  [ "$DRY" = 1 ] && q="$q&dryRun=true"
+  local f="$TMP/import.json" line frame phase bytes=0 result=""
+  : > "$f"
+  progress_start
+  spin "fetching" "$url"
+  while IFS= read -r line; do
+    case "$line" in
+      data:*) frame="${line#data: }" ;;
+      *) continue ;;
+    esac
+    phase=$(field "$frame" phase)
+    case "$phase" in
+      fetch) spin "fetching" "$(field "$frame" filename)" ;;
+      download) bytes=$(number "$frame" bytes); spin "downloading" "$(human "${bytes:-0}")" ;;
+      read) bytes=$(number "$frame" bytes); spin "reading" "$(human "${bytes:-0}")" ;;
+      error) progress_clear; die "the import failed: $(field "$frame" error)" ;;
+    esac
+    case "$frame" in
+      *'"done":true'*|*'"done": true'*) result="$frame" ;;
+    esac
+  done < <(call_stream "/api/ingest/http?$q")
+  progress_clear
+  [ -n "$result" ] || die "the import ended without a result - is $BASE up?"
+  printf '%s' "$result" > "$f"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render import "$f"; fi
+}
+
+cmd_import_s3() {
+  local q="stream=true" total=0 seen=0 documents=0 result=""
+  [ -n "$PROFILE" ] && q="$q&profile=$(urlenc "$PROFILE")"
+  [ -n "$PREFIX" ] && q="$q&prefix=$(urlenc "$PREFIX")"
+  [ -n "$S3_KEYS" ] && q="$q&keys=$(urlenc "$S3_KEYS")"
+  [ -n "$S3_LIMIT" ] && q="$q&limit=$S3_LIMIT"
+  local f="$TMP/import.json" line frame phase count
+  : > "$f"
+  progress_start
+  spin "s3" "listing objects"
+  while IFS= read -r line; do
+    case "$line" in
+      data:*) frame="${line#data: }" ;;
+      *) continue ;;
+    esac
+    phase=$(field "$frame" phase)
+    case "$phase" in
+      profile)
+        total=$(number "$frame" objects)
+        total="${total:-0}"
+        bar "s3" 0 "$total" "$total object(s)"
+        ;;
+      fetch) spin "fetching" "$(field "$frame" key)" ;;
+      indexed)
+        seen=$(( seen + 1 ))
+        count=$(number "$frame" documents)
+        documents=$(( documents + ${count:-0} ))
+        bar "s3" "$seen" "$total" "$documents docs"
+        ;;
+      error) note "object failed: $(field "$frame" key) - $(field "$frame" error)" ;;
+    esac
+    case "$frame" in
+      *'"done":true'*|*'"done": true'*) result="$frame" ;;
+    esac
+  done < <(call_stream "/api/ingest/s3?$q")
+  progress_clear
+  [ -n "$result" ] || die "the import ended without a result - is $BASE up?"
+  printf '%s' "$result" > "$f"
+  if [ "$RAW" = 1 ]; then cat "$f"; else render import "$f"; fi
+}
+
+cmd_queue() {
+  local f="$TMP/queue.json" id="${ARGS[2]:-}" body args
+  case "$SUB" in
+    ""|list)
+      call GET "/api/queue?limit=$LIMIT" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE - is the service up?"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render queues "$f"; fi
+      ;;
+    show)
+      [ -n "$id" ] || die 'usage: tactical queue show <id>'
+      call GET "/api/queue/$id" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render queue "$f"; fi
+      ;;
+    run)
+      [ -n "$id" ] || die 'usage: tactical queue run <id>'
+      progress_start
+      spin "queue" "one model call per string"
+      call POST "/api/queue/$id/run" > "$f"
+      progress_clear
+      [ -s "$f" ] || die "no answer from $BASE"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render qrun "$f"; fi
+      ;;
+    new|define)
+      [ -n "$id" ] || die 'usage: tactical queue new <name> --prompt "text" --items a,b,c|@file'
+      [ -n "$PROMPT" ] || die 'a queue needs --prompt "the instruction every string is sent with"'
+      args=("name=$id" "prompt=$PROMPT")
+      if [ -n "$ITEMS" ]; then
+        case "$ITEMS" in
+          @*) args+=("items@@=${ITEMS#@}") ;;
+          *) args+=("items@=$ITEMS") ;;
+        esac
+      fi
+      [ -n "$MODEL" ] && args+=("model=$MODEL")
+      body=$(payload "${args[@]}")
+      call POST /api/queue "$body" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render queue "$f"; fi
+      ;;
+    delete|rm)
+      [ -n "$id" ] || die 'usage: tactical queue delete <id>'
+      call DELETE "/api/queue/$id" > "$f"
+      [ -s "$f" ] || die "no answer from $BASE"
+      if [ "$RAW" = 1 ]; then cat "$f"; else render plain "$f"; fi
+      ;;
+    *) die "usage: tactical queue [list | show <id> | run <id> | new <name> --prompt ... --items ... | delete <id>]" ;;
+  esac
 }
 
 # A whole index, page by page: the export endpoint stops at ten thousand documents, a scroll does
 # not, and every page comes from one snapshot, so nothing moves under the reader.
 cmd_export() {
   local core="${ARGS[1]:-}"
-  [ -n "$core" ] || die 'usage: tactical export <Core> [--out file] [--size N]'
+  [ -n "$core" ] || die 'usage: tactical export <core> [--out file] [--size N]'
   local out="${OUT:-$core.ndjson}"
   local page="$TMP/scroll-0.json"
   : > "$out"
-  call POST /api/scroll "{\"index\":\"$(json_str "$core")\",\"size\":$SIZE}" > "$page"
+  progress_start
+  call POST /api/scroll "$(payload "index=$core" "size#$SIZE")" > "$page"
   [ -s "$page" ] || die "no answer from $BASE - is the service up?"
-  local got sid total=0 pages=0
+  local got sid expected total=0 pages=0
   while :; do
-    read -r got sid <<< "$(render page "$page" "$out")"
+    read -r got sid expected <<< "$(render page "$page" "$out")"
     got="${got:-0}"
     pages=$(( pages + 1 ))
     total=$(( total + got ))
-    printf '   page %-3d %5d docs   %d so far\n' "$pages" "$got" "$total"
+    expected="${expected:-0}"
+    [ "$expected" -gt "$total" ] 2>/dev/null || expected="$total"
+    bar "export" "$total" "$expected" "$pages page(s)"
     [ "$got" -gt 0 ] || break
     page="$TMP/page-$pages.json"
-    call POST /api/scroll/next "{\"scrollId\":\"$(json_str "$sid")\"}" > "$page"
+    call POST /api/scroll/next "$(payload "scrollId=$sid")" > "$page"
     [ -s "$page" ] || die "the cursor ended early"
   done
-  [ -n "${sid:-}" ] && call POST /api/scroll/clear "{\"scrollId\":\"$(json_str "$sid")\"}" > /dev/null
-  printf '%d documents in %d pages -> %s\n' "$total" "$pages" "$out"
+  progress_clear
+  [ -n "${sid:-}" ] && call POST /api/scroll/clear "$(payload "scrollId=$sid")" > /dev/null
+  printf '%s%s%s documents in %s pages -> %s\n' "$C_OK" "$total" "$C_RESET" "$pages" "$out"
 }
 
 cmd_usage() {
@@ -387,10 +877,12 @@ cmd_keys() {
   local f="$TMP/keys.json"
   case "$SUB" in
     new)
-      local name="${ARGS[2]:-cli}"
-      local body="{\"name\":\"$(json_str "$name")\""
-      [ -n "$PER_MINUTE" ] && body="$body,\"perMinute\":$PER_MINUTE"
-      body="$body}"
+      local name="${ARGS[2]:-cli}" body
+      if [ -n "$PER_MINUTE" ]; then
+        body=$(payload "name=$name" "perMinute#$PER_MINUTE")
+      else
+        body=$(payload "name=$name")
+      fi
       call POST /api/keys "$body" > "$f"
       [ -s "$f" ] || die "no answer from $BASE - is the service up?"
       if [ "$RAW" = 1 ]; then cat "$f"; else render key "$f"; fi
@@ -422,7 +914,13 @@ tactical - the tactical-core REST API from the shell, one command per task.
   route "prompt"                 the persona that should answer, and its answer
   pipeline list                  the stored pipelines
   pipeline run <id> [query]      the whole multi-step run in ONE request
-  ingest "topic"                 build a core, synchronously: --core name
+  ingest "topic"                 build a core, synchronously: --core name, --relevance, --threshold X
+  ingest "topic" --watch         the same work as a job, followed until it ends
+  jobs [list]                    every ingest job: show <id>, cancel <id>
+  import url <url>               fetch and index a file: --index name, --id-field f, --dry-run
+  import s3                      index a bucket: --profile id, --prefix p, --keys a,b, --limit N
+  queue list                     every stored queue: show <id>, run <id>, delete <id>
+  queue new <name>               define one: --prompt "text", --items a,b,c or --items @file
   export <core>                  the whole index as NDJSON, paged by /api/scroll
   usage                          the counters, the per-model split and the daily budget
   keys                           every key with its rate and its spend
@@ -432,9 +930,14 @@ tactical - the tactical-core REST API from the shell, one command per task.
 Flags, on every command:
   --base URL     the service (default TACTICAL_BASE, else http://localhost:8080)
   --key NAME     the API key (default TACTICAL_KEY; needed only when security is on)
+  --session KEY  a Keycloak session key (default TACTICAL_SESSION); without one, the CLI logs in
+                 itself through scripts/session.sh when the session gateway is on
   --json         print the answer exactly as it arrived, for a pipe into another tool
+  --no-color     plain text (TACTICAL_COLOR=auto|always|never; auto colours a terminal only)
+  --no-progress  no progress bar (TACTICAL_PROGRESS=auto|always|never; auto draws on a terminal)
 
-Only curl, sed and python3 are used, so the same script runs on a bare machine.
+The progress bars are drawn on stderr, so piping the answer into jq or a file stays clean.
+Only curl, sed, awk and python3 are used, so the same script runs on a bare machine.
 EOF
 }
 
@@ -448,12 +951,28 @@ OUT=""
 PER_MINUTE=""
 SIZE=500
 LIMIT=20
+INDEX=""
+ID_FIELD=""
+DRY=0
+WATCH=0
+RELEVANCE=0
+THRESHOLD=0.4
+EMBED=true
+PROFILE=""
+PREFIX=""
+S3_KEYS=""
+S3_LIMIT=""
+PROMPT=""
+ITEMS=""
+MODEL=""
+HELP=0
 ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE="$2"; shift 2 ;;
     --key) KEY="$2"; shift 2 ;;
+    --session) SESSION="$2"; shift 2 ;;
     --json) RAW=1; shift ;;
     --mode) MODE="$2"; shift 2 ;;
     --k) K="$2"; shift 2 ;;
@@ -464,6 +983,25 @@ while [ $# -gt 0 ]; do
     --per-minute) PER_MINUTE="$2"; shift 2 ;;
     --size) SIZE="$2"; shift 2 ;;
     --limit) LIMIT="$2"; shift 2 ;;
+    --index) INDEX="$2"; shift 2 ;;
+    --id-field) ID_FIELD="$2"; shift 2 ;;
+    --dry-run) DRY=1; shift ;;
+    --watch) WATCH=1; shift ;;
+    --relevance) RELEVANCE=1; shift ;;
+    --threshold) THRESHOLD="$2"; shift 2 ;;
+    --embed) EMBED=true; shift ;;
+    --no-embed) EMBED=false; shift ;;
+    --profile) PROFILE="$2"; shift 2 ;;
+    --prefix) PREFIX="$2"; shift 2 ;;
+    --keys) S3_KEYS="$2"; shift 2 ;;
+    --limit) LIMIT="$2"; S3_LIMIT="$2"; shift 2 ;;
+    --prompt) PROMPT="$2"; shift 2 ;;
+    --items) ITEMS="$2"; shift 2 ;;
+    --model) MODEL="$2"; shift 2 ;;
+    --color) COLOR=always; shift ;;
+    --no-color) COLOR=never; shift ;;
+    --progress) PROGRESS=always; shift ;;
+    --no-progress) PROGRESS=never; shift ;;
     -h|--help) HELP=1; shift ;;
     -*) die "unknown option $1 (try --help)" ;;
     *) ARGS+=("$1"); shift ;;
@@ -471,10 +1009,13 @@ while [ $# -gt 0 ]; do
 done
 
 BASE="${BASE%/}"
+set_colors
+set_progress
+
 CMD="${ARGS[0]:-}"
 SUB="${ARGS[1]:-}"
 
-if [ "${HELP:-0}" = 1 ] || [ -z "$CMD" ]; then
+if [ "$HELP" = 1 ] || [ -z "$CMD" ]; then
   usage_text
   exit 0
 fi
@@ -490,6 +1031,9 @@ case "$CMD" in
   route) cmd_route ;;
   pipeline) cmd_pipeline ;;
   ingest) cmd_ingest ;;
+  jobs) cmd_jobs ;;
+  import) cmd_import ;;
+  queue) cmd_queue ;;
   export) cmd_export ;;
   usage) cmd_usage ;;
   keys) cmd_keys ;;

@@ -26,6 +26,11 @@ CORE_INDEX="knowledge_core_$CORE"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# With the session gateway on, every call below needs the Keycloak session a browser would have.
+# scripts/session.sh logs in with the seeded test user and puts the header in AUTH, which the curl
+# wrapper sends; with SESSION_ENABLED=false it is a no-op and AUTH stays empty.
+AUTH=()
+
 pass=0
 fail=0
 FAILED=""
@@ -112,7 +117,7 @@ report() { # report <PASS|FAIL> <label> <detail> <status and time> <file> [no di
 
 # Every request is bounded, so an endpoint that never answers fails its own pipeline instead
 # of holding the whole run open. Raise VERIFY_TIMEOUT on a slow model host.
-curl() { command curl -sS --max-time "$TIMEOUT" "$@" -w '%{http_code} %{time_total}'; }
+curl() { command curl -sS --max-time "$TIMEOUT" "${AUTH[@]}" "$@" -w '%{http_code} %{time_total}'; }
 
 check() { # check <label> <status and time> <detail>
   if [ "$(status "$2")" = "200" ]; then
@@ -195,6 +200,12 @@ if ! curl -o "$TMP/preflight.out" "$BASE/api/health" >/dev/null; then
   exit 1
 fi
 report PASS "preflight" "$BASE/api/health" "-" "" quiet
+
+# The login comes after the preflight, so a stack that is not up fails once, with its own message.
+if [ -f "$(dirname "$0")/session.sh" ]; then
+  . "$(dirname "$0")/session.sh"
+  session_login "$BASE" || exit 1
+fi
 
 say "1  Installation - the service, both dependencies, and the LLM endpoint index"
 # the root a browser opens: the API documentation page, not a JSON envelope
@@ -398,12 +409,19 @@ del prompt-delete /api/prompts/verify-brief
 say "4  Cores - the list the UI shows"
 get cores /api/cores
 
-say "5  Ingest - expand, wide net, tag, index (no vectors)"
+say "5  Ingest - expand, one search per term, tag, index (no vectors)"
 # The shipped sample documents first, so the wide net finds something on a fresh cluster.
 # Not counted: a cluster that already holds documents needs no samples.
 curl -sS -o "$TMP/samples.out" -X POST "$BASE/api/samples/import" \
   -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1 || true
 post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
+# The optional relevance pass: every expanded term is searched on its own, the merged matches are
+# scored against the query as it was asked, and only what clears the threshold is tagged. The wide
+# net is small here, so the pass costs a handful of model calls instead of the whole page
+post ingest-relevance /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false,\"resultLimit\":5,\"relevanceCheck\":true,\"relevanceThreshold\":0.4}"
+expect ingest-relevance-filtered "$TMP/ingest-relevance.out" '"filtered":' "the answer counts what the relevance pass filtered"
+expect ingest-relevance-threshold "$TMP/ingest-relevance.out" 'relevance (min 0.4)' "the log names the threshold it applied"
+expect ingest-relevance-expanded "$TMP/ingest-relevance.out" 'expanded into' "the query was expanded before the searches"
 # embed is off, so the core carries no vector field yet: the mapping says so, the repair adds it
 code=$(curl -sS -o "$TMP/mapping.out" -w '%{http_code}' "$BASE/api/cores/$CORE/mapping")
 printf '  INFO  %-20s %-4s %-8s %s (HTTP %s)\n' "mapping" "$(status "$code")" "$(secs "$code")" "/api/cores/$CORE/mapping before the repair" "$(status "$code")"
@@ -588,6 +606,16 @@ else
   report FAIL "file-noarray" "expected 400 for JSON without an array" "$code" "$TMP/file-noarray.out"
 fi
 
+# A piped upload with no body at all is the caller's mistake, so it is refused as a 400 in the
+# API's error envelope instead of reaching the catch-all and answering a 500
+code=$(curl -o "$TMP/file-nobody.out" -w '%{http_code}' -X POST "$BASE/api/ingest/file?index=verify_nobody")
+if [ "$(status "$code")" = "400" ]; then
+  report PASS "file-nobody" "a missing body is refused as a client error" "$code" "$TMP/file-nobody.out" quiet
+else
+  report FAIL "file-nobody" "expected 400 for a missing body" "$code" "$TMP/file-nobody.out"
+fi
+expect file-nobody-envelope "$TMP/file-nobody.out" '"status":400' "the refusal carries the API's error envelope"
+
 # Every import lands in the ledger, so it can be audited or replayed. The page is wider than the
 # number of imports this run makes, so the first one is still on it at the end
 IMPORT_ID=$(grep -o '"importId":"[^"]*"' "$TMP/file-import.out" | head -1 | cut -d'"' -f4)
@@ -658,7 +686,7 @@ expect http-dry-read "$TMP/http-dry.out" '"documents":' "the remote file was rea
 expect http-dry-wrote "$TMP/http-dry.out" '"indexed":0' "the dry run wrote nothing"
 
 # The streaming interface: the fetch frame, then the done frame carrying the import result
-code=$(curl -sS -N -o "$TMP/http-stream.out" -w '%{http_code}' -X POST "$BASE/api/ingest/http?url=$BASE/api/pipeline&index=verify_http&idField=id")
+code=$(curl -sS -N -o "$TMP/http-stream.out" -w '%{http_code}' -X POST "$BASE/api/ingest/http?url=$BASE/api/pipeline&index=verify_http&idField=id&stream=true")
 check http-stream "$code" "/api/ingest/http (streaming)"
 expect http-fetch "$TMP/http-stream.out" '"phase":"fetch"' "the stream opened with the fetch frame"
 expect http-done "$TMP/http-stream.out" '"done":true' "the stream closed with the import result"

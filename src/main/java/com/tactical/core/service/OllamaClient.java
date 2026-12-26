@@ -10,6 +10,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -19,6 +22,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import org.springframework.stereotype.Component;
 
 /**
@@ -39,6 +45,8 @@ public class OllamaClient {
     private final TokenUsage usage;
     private final BudgetGuard budget;
     private final HttpClient http;
+    /** Built on the first call to an endpoint marked insecure, then reused. */
+    private HttpClient trusting;
 
     /** Builds the client with the configured connect timeout, the endpoint index and the day's cap. */
     public OllamaClient(TacticalProperties props, LlmEndpoints endpoints, ObjectMapper mapper,
@@ -52,6 +60,56 @@ public class OllamaClient {
                 ? Duration.ofSeconds(5)
                 : props.ollama().connectTimeout();
         this.http = HttpClient.newBuilder().connectTimeout(connect).build();
+    }
+
+    /**
+     * The client an endpoint is reached with. A host whose certificate is self-signed - the local
+     * nginx proxy of the compose stack - gets one that accepts that certificate; every other host
+     * keeps the default client, so a public provider is still verified.
+     */
+    private HttpClient client(LlmEndpoints.LlmEndpoint endpoint) {
+        if (!endpoint.insecure()) {
+            return http;
+        }
+        HttpClient trustingClient = trusting;
+        if (trustingClient == null) {
+            synchronized (this) {
+                if (trusting == null) {
+                    trusting = trustingClient();
+                }
+                trustingClient = trusting;
+            }
+        }
+        return trustingClient;
+    }
+
+    /** A client that trusts any certificate, for the local self-signed proxy only. */
+    private HttpClient trustingClient() {
+        TrustManager[] trust = {new X509TrustManager() {
+            @Override
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public X509Certificate[] getAcceptedIssuers() {
+                return new X509Certificate[0];
+            }
+        }};
+        try {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, trust, new SecureRandom());
+            Duration connect = props.ollama().connectTimeout() == null
+                    ? Duration.ofSeconds(5)
+                    : props.ollama().connectTimeout();
+            return HttpClient.newBuilder().connectTimeout(connect).sslContext(context).build();
+        } catch (GeneralSecurityException error) {
+            throw new ApiException(500, "Could not build a TLS context for a self-signed endpoint: "
+                    + error.getMessage());
+        }
     }
 
     /** Base URL of the active endpoint, without a trailing slash. */
@@ -206,7 +264,8 @@ public class OllamaClient {
         AtomicInteger tokens = new AtomicInteger();
         AtomicInteger promptTokens = new AtomicInteger();
         try {
-            HttpResponse<Stream<String>> response = http.send(request, HttpResponse.BodyHandlers.ofLines());
+            HttpResponse<Stream<String>> response = client(endpoints.active())
+                    .send(request, HttpResponse.BodyHandlers.ofLines());
             if (response.statusCode() >= 300) {
                 throw new ApiException(response.statusCode(),
                         "The model host refused the stream (HTTP " + response.statusCode() + ")");
@@ -278,7 +337,8 @@ public class OllamaClient {
             builder.header("Content-Type", "application/json");
         }
         try {
-            HttpResponse<String> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = client(endpoint)
+                    .send(builder.build(), HttpResponse.BodyHandlers.ofString());
             JsonNode json = response.body() == null || response.body().isBlank()
                     ? null
                     : mapper.readTree(response.body());

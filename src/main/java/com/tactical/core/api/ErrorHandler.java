@@ -5,6 +5,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -41,6 +42,26 @@ public class ErrorHandler {
         body.put("error", "No resource at " + error.getResourcePath());
         body.put("status", 404);
         return ResponseEntity.status(404).body(body);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    /**
+     * A body that never arrived, or one that could not be read as the type the method declares,
+     * is the caller's mistake and not a fault of the service: it answers 400 in the same envelope
+     * the rest of the API uses, and it is logged as a warning rather than as an unhandled error.
+     * Without this the piped upload (POST /api/ingest/file with no body) reached the catch-all and
+     * came back as a 500 with a stack trace.
+     */
+    public ResponseEntity<Map<String, Object>> handleBody(HttpMessageNotReadableException error) {
+        String detail = String.valueOf(error.getMessage());
+        String message = detail.contains("Required request body is missing")
+                ? "A request body is required: post the content as the body, or upload it as a form field"
+                : "The request body could not be read: check its syntax and the content type sent";
+        log.warn("{}", message);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", message);
+        body.put("status", 400);
+        return ResponseEntity.status(400).body(body);
     }
 
     @ExceptionHandler(Exception.class)

@@ -17,9 +17,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class LlmEndpoints {
 
-    /** One OpenAI-compatible host: an id to select it by, where it answers and its two models. */
+    /**
+     * One OpenAI-compatible host: an id to select it by, where it answers, its two models, and
+     * whether its certificate is self-signed - a local HTTPS proxy is, and is reached with a
+     * client that accepts that one certificate.
+     */
     public record LlmEndpoint(String id, String label, String baseUrl, String apiKey, String chatModel,
-                              String embeddingModel) {
+                              String embeddingModel, boolean insecure) {
     }
 
     private final TacticalProperties props;
@@ -45,7 +49,8 @@ public class LlmEndpoints {
                 endpoints.put(id, new LlmEndpoint(id, label(entry.label(), id), base(entry.baseUrl()),
                         entry.apiKey(),
                         model(entry.chatModel(), props.ollama().chatModel()),
-                        model(entry.embeddingModel(), props.ollama().embeddingModel())));
+                        model(entry.embeddingModel(), props.ollama().embeddingModel()),
+                        entry.insecure()));
             }
         }
         if (!endpoints.containsKey("ollama")) {
@@ -61,7 +66,8 @@ public class LlmEndpoints {
     /** The local host the ollama entry always describes, read from tactical.ollama. */
     private LlmEndpoint local() {
         return new LlmEndpoint("ollama", "Ollama (local)", base(props.ollama().baseUrl()),
-                props.ollama().apiKey(), props.ollama().chatModel(), props.ollama().embeddingModel());
+                props.ollama().apiKey(), props.ollama().chatModel(), props.ollama().embeddingModel(),
+                false);
     }
 
     /** The active id: the configured one when it is in the index, otherwise the first entry. */
@@ -121,7 +127,8 @@ public class LlmEndpoints {
                         previous == null || previous.apiKey() == null ? "" : previous.apiKey())),
                 model(text(body, "chatModel", text(body, "chat-model", "")), props.ollama().chatModel()),
                 model(text(body, "embeddingModel", text(body, "embedding-model", "")),
-                        props.ollama().embeddingModel()));
+                        props.ollama().embeddingModel()),
+                flag(body.get("insecure"), previous != null && previous.insecure()));
         endpoints.put(id, endpoint);
         budgets.put(id, body.get("dailyTokenBudget") instanceof Number given
                 ? Math.max(given.longValue(), 0L)
@@ -181,6 +188,7 @@ public class LlmEndpoints {
         row.put("chatModel", endpoint.chatModel());
         row.put("embeddingModel", endpoint.embeddingModel());
         row.put("apiKey", endpoint.apiKey() == null || endpoint.apiKey().isBlank() ? "none" : "set");
+        row.put("insecure", endpoint.insecure());
         row.put("dailyTokenBudget", budgets.getOrDefault(endpoint.id(), 0L));
         row.put("active", endpoint.id().equals(active));
         return row;
@@ -202,6 +210,14 @@ public class LlmEndpoints {
     /** A model name, falling back to the configured one when the entry names none. */
     private static String model(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value.trim();
+    }
+
+    /** A body flag: absent keeps the entry as it was, so a token or a flag is never lost. */
+    private static boolean flag(Object value, boolean fallback) {
+        if (value instanceof Boolean given) {
+            return given;
+        }
+        return value == null ? fallback : Boolean.parseBoolean(String.valueOf(value).trim());
     }
 
     /** A display label, falling back to the id. */

@@ -57,6 +57,11 @@
       "description": "a seeded pipeline"
     },
     {
+      "key": "queue",
+      "value": "summary-creation",
+      "description": "the queue the queue calls define and run"
+    },
+    {
       "key": "remoteUrl",
       "value": "https://example.com/data.json",
       "description": "the file the http import fetches"
@@ -98,12 +103,12 @@
           "response": []
         },
         {
-          "name": "Help sheet",
+          "name": "Help document",
           "request": {
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/api/help?core={{core}}&query={{query}}",
-            "description": "The whole scripted sequence as copy-paste curl commands, addressed to the host it was asked from"
+            "description": "The whole scripted sequence as JSON: every block with its calls, each call with its command, its verb and its path, addressed to the host it was asked from. Add format=text for the plain curl sheet"
           },
           "response": []
         }
@@ -1023,7 +1028,7 @@
     },
     {
       "name": "8 Search",
-      "description": "One body, three retrieval modes, then the tag navigation and the two insight passes over the hits.",
+      "description": "One body, three retrieval modes, then the tag navigation and the five insight calls over the hits. Each insight call runs the search itself when hits is an empty array.",
       "item": [
         {
           "name": "BM25",
@@ -1156,10 +1161,10 @@
               }
             ],
             "url": "{{baseUrl}}/api/search/summary",
-            "description": "The hits grouped into themes, in plain prose; paste a hits array from a search",
+            "description": "The hits grouped into themes, in plain prose; with no hits sent the search runs first",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"limit\": 10\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1181,6 +1186,78 @@
             ],
             "url": "{{baseUrl}}/api/search/keywords",
             "description": "The keywords the findings never carried, each with a reason",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Questions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search/questions",
+            "description": "The questions the hits leave open, each with what its answer would settle",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Evidence gaps",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search/gaps",
+            "description": "The evidence the set lacks, and the query that would find it",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Inventory",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/search/inventory",
+            "description": "The total, the sources, the tags and one row per retrieved document; no model call",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"query\": \"{{query}}\",\n  \"hits\": []\n}",
@@ -1310,10 +1387,34 @@
               }
             ],
             "url": "{{baseUrl}}/api/ingest",
-            "description": "Expand, wide net, tag, bulk index; embed is off, so the run is fast",
+            "description": "Expand, one search per expanded term, tag, bulk index; embed is off, so the run is fast",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Core from topics, relevance pass",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/ingest",
+            "description": "The same ingest with the optional relevance pass on: the merged matches are scored against the original query, and everything below the threshold is filtered before it is tagged",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"queries\": [\n    \"{{query}}\"\n  ],\n  \"coreName\": \"{{core}}\",\n  \"embed\": false,\n  \"resultLimit\": 20,\n  \"relevanceCheck\": true,\n  \"relevanceThreshold\": 0.4\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1428,8 +1529,8 @@
           "request": {
             "method": "POST",
             "header": [],
-            "url": "{{baseUrl}}/api/ingest/http?url={{remoteUrl}}&stream=false",
-            "description": "The body is streamed in, then imported through the same path an upload takes; stream=false answers one JSON object"
+            "url": "{{baseUrl}}/api/ingest/http?url={{remoteUrl}}",
+            "description": "The body is streamed in, then imported through the same path an upload takes; the answer is one JSON object, and stream=true writes SSE frames instead"
           },
           "response": []
         },
@@ -1546,7 +1647,7 @@
           "request": {
             "method": "POST",
             "header": [],
-            "url": "{{baseUrl}}/api/ingest/s3?stream=false&profile={{s3Profile}}&prefix=exports/&limit=20",
+            "url": "{{baseUrl}}/api/ingest/s3?profile={{s3Profile}}&prefix=exports/&limit=20",
             "description": "Objects read out of the bucket, one index each, named knowledge_s3_<tenant>_<name>"
           },
           "response": []
@@ -1878,6 +1979,86 @@
             "header": [],
             "url": "{{baseUrl}}/api/reports/overview",
             "description": "Cores, documents, vectors, personas and ingest totals"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "16 Queues",
+      "description": "A stored prompt and a list of strings: one model call per string, activated by the run call.",
+      "item": [
+        {
+          "name": "Define",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/queue",
+            "description": "The id is the slug of the name, so this queue answers at /api/queue/summary-creation/run",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{queue}}\",\n  \"prompt\": \"create a summary about the provided information\",\n  \"model\": \"llama3:latest\",\n  \"items\": [\n    \"Satellite construction with Raspberry Pi -> Hardware requirements\",\n    \"Satellite construction with Raspberry Pi -> Power management in space\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Run",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/queue/{{queue}}/run",
+            "description": "One model call per string, with every answer returned in order"
+          },
+          "response": []
+        },
+        {
+          "name": "Runs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/queue/{{queue}}/runs?limit=10",
+            "description": "The runs that queue has made, newest first"
+          },
+          "response": []
+        },
+        {
+          "name": "List",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/queue?limit=20",
+            "description": "Every stored queue, newest change first"
+          },
+          "response": []
+        },
+        {
+          "name": "Get",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/queue/{{queue}}",
+            "description": "One queue with its prompt and strings"
+          },
+          "response": []
+        },
+        {
+          "name": "Delete",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/queue/{{queue}}",
+            "description": "Remove the queue; its runs stay in the log"
           },
           "response": []
         }

@@ -104,16 +104,19 @@ public class IngestLog {
         parameters.put("embed", request.embed());
         parameters.put("resultLimit", request.resultLimit());
         parameters.put("skipSingleTag", request.skipSingleTag());
+        parameters.put("relevanceCheck", request.relevanceCheck());
+        parameters.put("relevanceThreshold", request.relevanceThreshold());
         return parameters;
     }
 
-    /** What a core ingest created: the index, the counts it reached and its vectors. */
+    /** What a core ingest created: the index, the counts it reached, its vectors and what it filtered. */
     public static Map<String, Object> created(IngestResult result) {
         Map<String, Object> created = new LinkedHashMap<>();
         created.put("index", result.index());
         created.put("indexed", result.indexed());
         created.put("failed", result.failed());
         created.put("vectors", result.vectors());
+        created.put("filtered", result.filtered());
         return created;
     }
 

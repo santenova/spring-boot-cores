@@ -21,9 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
- * Imports a file that already lives at a url, without uploading it first. The download is
- * streamed and its phases are written as SSE frames, so a large remote export is observable
- * while it arrives; ?stream=false answers with the single result object instead.
+ * Imports a file that already lives at a url, without uploading it first. With no flag the whole
+ * import comes back as one JSON object; ?stream=true writes its phases as SSE frames instead, so a
+ * large remote export is observable while it arrives.
  */
 @RestController
 @RequestMapping("/api/ingest")
@@ -41,8 +41,19 @@ public class HttpIngestController {
     }
 
     /**
+     * The default: with no stream flag the whole import comes back as one JSON object, so a plain
+     * curl call answers JSON a script can read.
+     */
+    @PostMapping(value = "/http", params = "!stream")
+    public Map<String, Object> ingestDefault(@RequestBody(required = false) Map<String, Object> body,
+                                             @RequestParam Map<String, String> query) {
+        return ingest(body, query);
+    }
+
+    /**
      * The whole import as one JSON object: the answer /api/ingest/file gives, plus the url, the
-     * remote filename, its content type and the number of bytes that were streamed.
+     * remote filename, its content type and the number of bytes that were streamed. stream=false
+     * is accepted as well, so a caller that still names the flag gets the same object.
      */
     @PostMapping(value = "/http", params = "stream=false")
     public Map<String, Object> ingest(@RequestBody(required = false) Map<String, Object> body,
@@ -55,11 +66,11 @@ public class HttpIngestController {
     }
 
     /**
-     * The streaming interface: a fetch frame, then one download frame per half megabyte, then a
-     * read frame, then a done frame carrying the import result. A failure is sent as an error
-     * frame, because the 200 status is already on the wire once the stream has started.
+     * The streaming interface, asked with stream=true: a fetch frame, then one download frame per
+     * half megabyte, then a read frame, then a done frame carrying the import result. A failure is
+     * sent as an error frame, because the 200 status is already on the wire once the stream starts.
      */
-    @PostMapping(value = "/http", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PostMapping(value = "/http", params = "stream=true", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<StreamingResponseBody> stream(@RequestBody(required = false) Map<String, Object> body,
                                                        @RequestParam Map<String, String> query) {
         String url = value(body, query, "url");

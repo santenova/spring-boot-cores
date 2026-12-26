@@ -7,7 +7,7 @@ Every OpenAI-compatible host the service can talk to, one entry each and exactly
 | Method | Path | Arguments | What it does |
 | --- | --- | --- | --- |
 | GET | `/api/llm/endpoints` | - | The index: the active id, and every endpoint with its base URL, both model names and whether a token is set |
-| POST | `/api/llm/endpoints` | id or label, baseUrl, chatModel, embeddingModel, apiKey, optional active | Define or replace one host: the id comes from the body or the label, slugged; the token of an entry being replaced is kept when the body sends none |
+| POST | `/api/llm/endpoints` | id or label, baseUrl, chatModel, embeddingModel, apiKey, optional active and insecure | Define or replace one host: the id comes from the body or the label, slugged; the token of an entry being replaced is kept when the body sends none, and insecure marks a host with a self-signed certificate such as the local nginx proxy |
 | GET | `/api/llm/usage` | limit | Token accounting for the whole API: the totals, the per-model and per-key breakdowns, the newest calls, and the budget of the active endpoint with what it has spent today |
 | GET | `/api/telemetry` | limit | Global telemetry in the OpenAI list envelope: the newest usage records of every LLM connection as data, the totals of the whole log, the per-model breakdown, the live subscriber count and the subscription path |
 | WS | `/ws/telemetry` | - | The subscription: one greeting frame, then one telemetry.event per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object. Read-only, and every subscriber receives every event |

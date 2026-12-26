@@ -32,9 +32,18 @@ esac
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 
+# With the session gateway on, both calls below need the Keycloak session a browser would have.
+# scripts/session.sh, next to this script, logs in with the seeded test user and puts the header in
+# AUTH; with SESSION_ENABLED=false it is a no-op and AUTH stays empty.
+AUTH=()
+if [ -f "$(dirname "$0")/session.sh" ]; then
+  . "$(dirname "$0")/session.sh"
+  session_login "$BASE" || exit 1
+fi
+
 printf 'Importing %s\ninto      %s\n\n' "$FILE" "$BASE"
 
-STATUS="$(curl -sS -o "$TMP" -w '%{http_code}' -X POST "$BASE/api/personas/import" \
+STATUS="$(curl -sS "${AUTH[@]}" -o "$TMP" -w '%{http_code}' -X POST "$BASE/api/personas/import" \
   -H 'Content-Type: application/json' -d "{\"path\":\"$FILE\"}")"
 cat "$TMP"
 printf '\n'
@@ -45,5 +54,5 @@ if [ "$STATUS" != "200" ]; then
 fi
 
 printf '\nRegistry at %s/api/personas:\n' "$BASE"
-curl -sS "$BASE/api/personas"
+curl -sS "${AUTH[@]}" "$BASE/api/personas"
 printf '\n'

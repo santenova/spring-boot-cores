@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "tactical")
 public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search search, Rag rag,
                                  Personas personas, Ingest ingest, S3 s3, Security security,
-                                 Budget budget) {
+                                 Budget budget, Session session) {
 
     /** The model host: OpenAI-compatible base URL, bearer token, both model names and timeouts. */
     public record Ollama(String baseUrl, String apiKey, String chatModel, String embeddingModel,
@@ -24,7 +24,7 @@ public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search
 
     /** One LLM host in that index: an id, a label, its base URL, its token and its two models. */
     public record LlmEndpoint(String id, String label, String baseUrl, String apiKey, String chatModel,
-                              String embeddingModel) {
+                              String embeddingModel, boolean insecure) {
     }
 
     /** Which endpoint below is used, and the prefix every core index is named with. */
@@ -56,6 +56,18 @@ public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search
 
     /** What the active endpoint may spend a day, and what happens when the cap is reached. */
     public record Budget(String mode, long dailyTokens) {
+    }
+
+    /**
+     * The session gateway: whether a Keycloak login is required at all, whether it enforces that or
+     * only observes, how long a session lasts, the token nginx presents at the internal check, the
+     * realm and client the login uses, the public issuer a browser is sent to, the internal token
+     * and userinfo endpoints, the callback address, the cookie name, and the names allowed to review
+     * and revoke sessions.
+     */
+    public record Session(boolean enabled, String mode, Duration ttl, String internalToken, String issuer,
+                          String tokenUrl, String userinfoUrl, String realm, String clientId,
+                          String clientSecret, String redirectUri, String cookieName, List<String> admins) {
     }
 
     /** auto carries the scheduled re-ingestion switch, batchSize the records per bulk request. */
