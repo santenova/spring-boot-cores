@@ -1,0 +1,24 @@
+# The GPU overlay: gives the Ollama container the host's NVIDIA card. Without it a container runs the
+# model on the CPU, and that is the whole difference - a card, or Metal on a Mac, is ten to a hundred
+# times faster than the same model on the CPU.
+#
+#   ./start.sh --gpu
+#   docker compose -f docker/docker-compose.yml exec ollama nvidia-smi
+#
+# It is the same as naming both files from the project root:
+#
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up -d
+#
+# Linux, and Windows through WSL2, with the NVIDIA driver installed: that is what hands the card to
+# the container. Docker Desktop on macOS cannot pass one through at all, so there the fast path is
+# the Ollama installed on the host itself - the seeded ollama-host endpoint points at it, and the
+# README's performance section shows how to switch to it.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

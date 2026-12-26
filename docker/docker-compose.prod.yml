@@ -1,0 +1,36 @@
+# The production overlay: the stack with the development exposure taken back out. Ollama is
+# unpublished here, so the only way to the daemon is nginx at /v1, where a session is required, and
+# nothing on the host can reach it directly.
+#
+#   ./start.sh --prod
+#
+# or, naming both files from the project root:
+#
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml up -d
+#
+# !reset empties a value the main file sets, and it needs Compose 2.24 or newer - an older release
+# refuses the tag instead of silently keeping the mapping. The same tag closes the other two
+# debugging ports of the main file; they are left published here so the stack keeps answering on
+# 8080 and 9200 while it is being brought up, and a hardened deployment resets them the same way:
+#
+#   app:
+#     ports: !reset []
+#   elasticsearch:
+#     ports: !reset []
+services:
+  ollama:
+    # The development file publishes 127.0.0.1:11434; a deployment publishes nothing.
+    ports: !reset []
+  es-cli-http:
+    # The development file publishes 127.0.0.1:8090 so the wrapper can be tried from the host; a
+    # deployment reaches it only from the app container, over the stack network.
+    ports: !reset []
+  think-http:
+    # The same for the thinking CLI's wrapper: 127.0.0.1:8091 in development, nothing published in a
+    # deployment, where the custom tool registry is the way in.
+    ports: !reset []
+  app:
+    # The development file leaves the gateway off; a deployment is gated. SESSION_MODE still picks
+    # enforce or observe, exactly as in the header above.
+    environment:
+      - SESSION_ENABLED=true

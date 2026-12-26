@@ -1,0 +1,49 @@
+#!/bin/sh
+# think: the CLI as this stack runs it. npx tsx src/thinking.ts, with the stack's own Elasticsearch
+# and Ollama unless the run names others, and the project's prompt file when the run names none.
+#
+#   think --help
+#   think --think --stream
+#   think --prompt "what is 2 * 3" --think
+#   think --file /app/prompts.json --save ocean
+#   think --interactive
+set -eu
+
+cd /app
+
+if [ ! -f src/thinking.ts ]; then
+  echo "think: no src/thinking.ts in /app - the project folder docker/think is mounted here" >&2
+  exit 1
+fi
+
+has_file=0
+has_es=0
+has_ollama=0
+wants_prompts=1
+
+for arg in "$@"; do
+  case "$arg" in
+    -F|--file|--file=*) has_file=1 ;;
+    --es-url|--es-url=*) has_es=1 ;;
+    -o|--ollama-url|--ollama-url=*) has_ollama=1 ;;
+    -l|--load|--load=*|--interactive|-h|--help) wants_prompts=0 ;;
+  esac
+done
+
+# The two addresses are filled in only when the run did not name them, so -o or --es-url on the
+# command line always wins
+if [ "$has_es" -eq 0 ]; then
+  set -- "$@" --es-url "${ES_URL:-http://elasticsearch:9200}"
+fi
+if [ "$has_ollama" -eq 0 ]; then
+  set -- "$@" --ollama-url "${OLLAMA_URL:-http://ollama:11434}"
+fi
+
+# A batch run with no file would fall back to the built-in defaults, which are empty; the project's
+# prompt file is the useful default. A resumed or interactive session takes its prompts from there
+# instead, so the file is not forced on it.
+if [ "$has_file" -eq 0 ] && [ "$wants_prompts" -eq 1 ] && [ -f "${THINK_FILE:-/app/prompts.json}" ]; then
+  set -- "$@" --file "${THINK_FILE:-/app/prompts.json}"
+fi
+
+exec npx tsx src/thinking.ts "$@"
