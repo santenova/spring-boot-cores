@@ -1,0 +1,20 @@
+# The auth overlay: the stack with the session gateway on, for a session spent on the login, the
+# session surface or the audit trail. The development file leaves it off, so this is how it is
+# switched on:
+#
+#   scripts/keycloak-seed.sh                                       # once, if it was never seeded
+#   docker compose -f docker-compose.yml -f docker-compose.auth.yml up -d
+#   open https://localhost/                                        # redirected to the Keycloak login
+#
+# SESSION_MODE still picks what the gateway does: enforce refuses a call without a session, observe
+# lets it through and writes it to the trail. Both are shown in the header above, and the value can
+# be overridden from the shell or a .env file.
+#
+# Switching back is the same command without this file - a plain docker compose up -d answers every
+# call again. The realm lives in the keycloak-data volume, so the seeded client and test user are
+# still there.
+services:
+  app:
+    environment:
+      - SESSION_ENABLED=true
+      - SESSION_MODE=${SESSION_MODE:-enforce}

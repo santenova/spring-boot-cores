@@ -1,0 +1,22 @@
+# The development overlay: publishes Ollama on 127.0.0.1:11434, so a session on this machine can
+# reach the daemon directly while the stack itself stays closed. Elasticsearch already publishes 9200
+# in the main file, so it needs nothing here.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+#   curl -s http://127.0.0.1:11434/api/tags
+#   curl -s http://127.0.0.1:11434/v1/models
+#
+# The binding is loopback, so nothing outside this machine can route to it: another device on the
+# network gets connection refused, which is what makes this the default for development. For that
+# other device, use docker-compose.lan.yml instead - one or the other, never both, because the two
+# mappings name the same port.
+#
+# It adds a published port and nothing else: no address, no dependency and no setting of the main
+# file changes, so docker compose down brings the stack back to its default shape. While it runs the
+# daemon answers without the session the stack puts in front of it, which is the point of a local
+# session and the reason the overlay stays out of a deployment. Without it, the app still reaches the
+# daemon by service name: http://ollama:11434/v1.
+services:
+  ollama:
+    ports:
+      - "127.0.0.1:11434:11434"
