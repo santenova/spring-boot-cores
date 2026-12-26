@@ -2,7 +2,7 @@
 
 Every OpenAI-compatible host the service can talk to, one entry each and exactly one active. The index is seeded from tactical.llm.endpoints and always carries a local ollama entry; a provider is switched at runtime, with no restart, and a token is never returned.
 
-8 calls. Every address is relative to `http://localhost:8080` unless the command names another host.
+9 calls. Every address is relative to `http://localhost:8080` unless the command names another host.
 
 | Method | Path | Arguments | What it does |
 | --- | --- | --- | --- |
@@ -13,6 +13,7 @@ Every OpenAI-compatible host the service can talk to, one entry each and exactly
 | WS | `/ws/telemetry` | - | The subscription: one greeting frame, then one telemetry.event per completed model call, carrying the connection, the model, the prompt and the OpenAI usage object. Read-only, and every subscriber receives every event |
 | POST | `/api/llm/endpoints/{id}/activate` | - | Make one endpoint the host every model call goes to — chat, embeddings, expansion and synthesis alike |
 | DELETE | `/api/llm/endpoints/{id}` | - | Remove one endpoint and report the new active id; the last entry cannot go |
+| POST | `/api/llm/route` | prompt, model, refresh, runs | Route a prompt to the fastest working endpoint: the Ollama hosts of the index are scored on a short ping and on the chat calls they actually answered (kept five minutes, re-tested when refresh is true), the fastest is called, and a host that fails is passed over for the next fastest. The answer names the endpoint, its URL and model, the time the call took, and the hosts that were tried before it |
 | POST | `/api/llm/embeddings/benchmark` | text, runs (2 by default, 5 at most), models, activate | Every embedding model of the endpoint index embedded on one probe and timed: with no models in the body, every model the host serves whose id carries "embed" plus the endpoint's configured embedding model; fastest first, the winner as fastest, the same rows as a plain-text table, and the winning endpoint activated when activate is true |
 
 ## The same calls as curl
@@ -41,6 +42,10 @@ curl -s -X POST "http://localhost:8080/api/llm/endpoints/openai/activate"
 
 # DELETE /api/llm/endpoints/{id}
 curl -s -X DELETE "http://localhost:8080/api/llm/endpoints/openai"
+
+# POST /api/llm/route
+curl -s -X POST "http://localhost:8080/api/llm/route" -H 'Content-Type: application/json' \
+  -d '{"prompt":"Summarise microplastics in marine food webs in one sentence."}'
 
 # POST /api/llm/embeddings/benchmark
 curl -s -X POST "http://localhost:8080/api/llm/embeddings/benchmark" -H 'Content-Type: application/json' \

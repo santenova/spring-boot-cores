@@ -2,7 +2,7 @@
 
 A persona is imported or defined once, then named in the body; the answer reports which one framed it. The first entry defines the Marine Biologist that the rest of this group names.
 
-15 calls. Every address is relative to `http://localhost:8080` unless the command names another host.
+16 calls. Every address is relative to `http://localhost:8080` unless the command names another host.
 
 | Method | Path | Arguments | What it does |
 | --- | --- | --- | --- |
@@ -21,6 +21,7 @@ A persona is imported or defined once, then named in the body; the answer report
 | GET | `/api/personas/{id}` | - | One persona by its id or its name, with the directive built from it; an unknown one answers 404 |
 | DELETE | `/api/personas/{id}` | - | Remove a persona from the registry and from the persona index, so a route no longer picks it |
 | POST | `/api/personas/route` | - | The persona id that should answer this prompt, chosen by vector similarity to the persona index, why, and the answer it gave in that voice |
+| POST | `/api/network/chat` | prompt or messages, persona, model, budgetChars, chunkChars | The same turn answered by the persona network instead of one voice: the plan, every handoff and the merged answer |
 
 ## The same calls as curl
 
@@ -87,6 +88,10 @@ curl -s -X DELETE "http://localhost:8080/api/personas/marine-biologist"
 # POST /api/personas/route
 curl -s -X POST "http://localhost:8080/api/personas/route" -H 'Content-Type: application/json' \
   -d '{"prompt":"which marine species take up microplastics fastest?"}'
+
+# POST /api/network/chat
+curl -s -X POST "http://localhost:8080/api/network/chat" -H 'Content-Type: application/json' \
+  -d '{"prompt":"microplastics in marine food webs and marine conservation"}'
 ```
 
 Back to the [reference index](../README.md).

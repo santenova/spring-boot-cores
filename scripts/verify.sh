@@ -229,6 +229,11 @@ del llm-delete /api/llm/endpoints/local-test
 # every embedding model of the index timed on one probe: the fastest is reported first
 post llm-embed-benchmark /api/llm/embeddings/benchmark '{"runs":1}'
 expect llm-embed-fastest "$TMP/llm-embed-benchmark.out" '"fastest"' "the benchmark reports the fastest embedding model"
+# one prompt routed to the fastest working host: the ranking is refreshed on the first call
+post llm-route /api/llm/route '{"prompt":"Answer with the single word: ready","refresh":true,"runs":1}'
+expect llm-route-host "$TMP/llm-route.out" '"endpoint":"' "the answer names the host it came from"
+expect llm-route-ms "$TMP/llm-route.out" '"ms":' "the call was timed"
+expect llm-route-ranking "$TMP/llm-route.out" '"ranking":[' "the ranking the route used comes back with it"
 # global telemetry: the usage records as an OpenAI list, and the socket the same records arrive on
 get telemetry /api/telemetry
 expect telemetry-object "$TMP/telemetry.out" '"object":"list"' "the telemetry records come back in the OpenAI list envelope"

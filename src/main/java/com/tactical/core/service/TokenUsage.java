@@ -102,6 +102,44 @@ public class TokenUsage {
     }
 
     /**
+     * The newest records of one operation, so a caller can read what the calls of a moment ago
+     * actually took: the endpoint, the model, the milliseconds and when it ran. An empty list when
+     * the index holds none or cannot be read, because a caller like the speed test still has its
+     * own probe to rank the hosts on.
+     */
+    public List<Map<String, Object>> recent(String operation, int size) {
+        int limit = Math.max(1, Math.min(size, 500));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("size", limit);
+        body.put("sort", List.of(Map.of("at", Map.of("order", "desc"))));
+        if (operation != null && !operation.isBlank()) {
+            body.put("query", Map.of("match", Map.of("operation", operation)));
+        }
+        body.put("_source", List.of("endpoint", "model", "ms", "at"));
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            es.raw("POST", "/" + INDEX + "/_refresh", null);
+            EsClient.EsResponse response = es.raw("POST", "/" + INDEX + "/_search", body);
+            if (response.status() == 404) {
+                return out;
+            }
+            JsonNode json = es.require(response, "Usage log");
+            for (JsonNode hit : json.path("hits").path("hits")) {
+                JsonNode source = hit.path("_source");
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("endpoint", source.path("endpoint").asText(""));
+                row.put("model", source.path("model").asText(""));
+                row.put("ms", source.path("ms").asLong(0));
+                row.put("at", source.path("at").asText(""));
+                out.add(row);
+            }
+        } catch (RuntimeException error) {
+            log.warn("Usage read failed: {}", error.getMessage());
+        }
+        return out;
+    }
+
+    /**
      * The totals over every call, the per-model breakdown and the newest calls. The index is
      * refreshed first, so a call made a moment ago is already counted.
      */

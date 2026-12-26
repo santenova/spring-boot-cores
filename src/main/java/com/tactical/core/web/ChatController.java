@@ -7,6 +7,7 @@ import com.tactical.core.api.Dtos.Message;
 import com.tactical.core.api.Dtos.Persona;
 import com.tactical.core.config.TacticalProperties;
 import com.tactical.core.service.OllamaClient;
+import com.tactical.core.service.PersonaNetwork;
 import com.tactical.core.service.PersonaService;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
@@ -32,19 +33,24 @@ public class ChatController {
     private final TacticalProperties props;
     private final ObjectMapper mapper;
     private final PersonaService personas;
+    private final PersonaNetwork network;
 
-    /** Wires the model client, the default model, the JSON mapper and the persona registry. */
+    /** Wires the model client, the default model, the JSON mapper, the registry and the network. */
     public ChatController(OllamaClient ollama, TacticalProperties props, ObjectMapper mapper,
-                          PersonaService personas) {
+                          PersonaService personas, PersonaNetwork network) {
         this.ollama = ollama;
         this.props = props;
         this.mapper = mapper;
         this.personas = personas;
+        this.network = network;
     }
 
     @PostMapping
     /** One complete answer, with the model used, the persona that framed it and the elapsed time. */
     public Map<String, Object> chat(@RequestBody ChatRequest request) {
+        if (Boolean.TRUE.equals(request.network())) {
+            return throughNetwork(request);
+        }
         Persona persona = persona(request);
         String model = model(request);
         long started = System.currentTimeMillis();
@@ -90,6 +96,41 @@ public class ChatController {
                 .contentType(MediaType.TEXT_EVENT_STREAM)
                 .header("Cache-Control", "no-cache")
                 .body(body);
+    }
+
+    /**
+     * The same call answered by the persona network: the thread is planned into subtasks, answered by
+     * the personas the plan names and merged, and the answer carries the trace. Streaming stays on the
+     * single voice, because a network turn has several calls behind it.
+     */
+    private Map<String, Object> throughNetwork(ChatRequest request) {
+        long started = System.currentTimeMillis();
+        List<Map<String, Object>> thread = new ArrayList<>();
+        if (request.messages() != null) {
+            for (Message message : request.messages()) {
+                Map<String, Object> turn = new LinkedHashMap<>();
+                turn.put("role", message.role());
+                turn.put("content", message.content());
+                thread.add(turn);
+            }
+        }
+        if (request.prompt() != null && !request.prompt().isBlank()) {
+            Map<String, Object> turn = new LinkedHashMap<>();
+            turn.put("role", "user");
+            turn.put("content", request.prompt());
+            thread.add(turn);
+        }
+        PersonaNetwork.Result result = network.answer(null, thread, request.persona(), model(request), null, null);
+        if (result == null) {
+            throw new ApiException(400, "The last message is not the user's, so there is nothing to answer");
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("model", result.model());
+        response.put("persona", result.persona());
+        response.put("answer", result.answer());
+        response.put("timeMs", System.currentTimeMillis() - started);
+        response.put("network", PersonaNetwork.describe(result));
+        return response;
     }
 
     /** Wraps one payload as a single SSE data frame. */

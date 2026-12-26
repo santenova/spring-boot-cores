@@ -7,7 +7,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$HERE/nginx/certs"
+# The folder docker/docker-compose.yml mounts into nginx at /etc/nginx/certs
+OUT="$HERE/docker/nginx/certs"
 NAME="${1:-localhost}"
 
 mkdir -p "$OUT"

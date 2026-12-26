@@ -50,6 +50,7 @@ public class PipelineRunner {
     private final PromptEnhanceService prompts;
     private final ExpertiseRanker ranker;
     private final EmbeddingBenchmark embeddings;
+    private final LlmSpeedTest speeds;
     private final IngestService ingest;
     private final FileIngestService files;
     private final TacticalProperties props;
@@ -57,7 +58,8 @@ public class PipelineRunner {
     /** Wires retrieval, synthesis, the model client, the persona registry and the tuning values. */
     public PipelineRunner(SearchService search, RagService rag, OllamaClient ollama, PersonaService personas,
                           PromptEnhanceService prompts, ExpertiseRanker ranker, EmbeddingBenchmark embeddings,
-                          IngestService ingest, FileIngestService files, TacticalProperties props) {
+                          LlmSpeedTest speeds, IngestService ingest, FileIngestService files,
+                          TacticalProperties props) {
         this.search = search;
         this.rag = rag;
         this.ollama = ollama;
@@ -65,6 +67,7 @@ public class PipelineRunner {
         this.prompts = prompts;
         this.ranker = ranker;
         this.embeddings = embeddings;
+        this.speeds = speeds;
         this.ingest = ingest;
         this.files = files;
         this.props = props;
@@ -259,6 +262,14 @@ public class PipelineRunner {
                 state.text = fastestLine(result);
                 return result;
             }
+            case "speedtest": {
+                // The Ollama endpoints of the index unless the step names others: one short ping
+                // each, timed, with the model list every host serves kept beside the ping times
+                Map<String, Object> result = speeds.run(strings(step.get("endpoints")),
+                        number(step.get("runs")), text(step.get("probe")));
+                state.text = LlmSpeedTest.summary(result);
+                return result;
+            }
             case "ingest": {
                 // The topics default to the query the run was called with, so a step only names
                 // them when it builds a core from something else
@@ -377,6 +388,9 @@ public class PipelineRunner {
         }
         if (output instanceof ExpertiseRanker.Rank rank) {
             return rank.areas().size() + " areas, " + rank.personas().size() + " personas";
+        }
+        if (output instanceof Map<?, ?> map && map.containsKey("pings")) {
+            return LlmSpeedTest.summary(map);
         }
         if (output instanceof Map<?, ?> map && map.containsKey("fastest")) {
             Object rows = map.get("models");

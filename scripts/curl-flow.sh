@@ -4,7 +4,7 @@
 # with the key - the API, the custom tools, Ollama's OpenAI surface, the session administration and
 # the audit trail, ending in a logout and the same anonymous answer the run started with.
 #
-#   docker compose up -d --build
+#   ./start.sh --auth --build           # the stack with the session gateway on
 #   scripts/keycloak-seed.sh            # the realm, the client, the role and the test user
 #   scripts/curl-flow.sh                # https://localhost, the seeded test user
 #
@@ -149,7 +149,7 @@ if [ -n "$MODEL" ]; then
   did "POST /v1/chat/completions" "HTTP $CODE with $MODEL  $(digest "$TMP/v1-chat.json")"
 else
   did "POST /v1/chat/completions" "skipped: no model pulled yet"
-  did "pull one with" "docker compose exec ollama ollama pull llama3"
+  did "pull one with" "./start.sh, then docker compose -f docker/docker-compose.yml exec ollama ollama pull llama3"
 fi
 
 say "9  Who is logged in, and the trail of how they got there"

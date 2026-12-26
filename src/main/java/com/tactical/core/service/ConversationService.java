@@ -39,9 +39,18 @@ public class ConversationService {
      */
     public Map<String, Object> create(Map<String, Object> metadata, List<Map<String, Object>> messages,
                                       ConversationChat.Reply reply) {
+        return create(metadata, messages, reply, newId());
+    }
+
+    /**
+     * Creates a conversation under an id the caller made first, so a network turn can be answered
+     * before the document exists and still be filed under the id the client reads back.
+     */
+    public Map<String, Object> create(Map<String, Object> metadata, List<Map<String, Object>> messages,
+                                      ConversationChat.Reply reply, String id) {
         long now = Instant.now().getEpochSecond();
         Map<String, Object> doc = new LinkedHashMap<>();
-        doc.put("id", "conv_" + UUID.randomUUID().toString().replace("-", ""));
+        doc.put("id", id);
         doc.put("object", "conversation");
         doc.put("created_at", now);
         doc.put("metadata", metadata == null ? new LinkedHashMap<>() : metadata);
@@ -50,6 +59,11 @@ public class ConversationService {
         doc.put("updated_at", now);
         write(doc);
         return doc;
+    }
+
+    /** A fresh conversation id, so a caller can answer the first turn before the document is written. */
+    public static String newId() {
+        return "conv_" + UUID.randomUUID().toString().replace("-", "");
     }
 
     /** One conversation by id, empty when nothing is stored under it. */

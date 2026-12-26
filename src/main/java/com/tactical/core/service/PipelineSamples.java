@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The thirty pipelines a fresh install starts with, each one a different route through search and
+ * The thirty-one pipelines a fresh install starts with, each one a different route through search and
  * the model: cited answers, written briefs, next keywords, tag drill-downs, a landscape report, a
  * full-spectrum run, and more for testing that cover every shape the runner executes, from a
  * single tag count to a four step chain that benchmarks the embedding models before it ingests.
@@ -38,6 +38,7 @@ public final class PipelineSamples {
         out.add(questionSet());
         out.add(fullAudit());
         out.add(embeddingBenchmark());
+        out.add(ollamaSpeedTest());
         out.add(embedThenIngest());
         out.add(rerankedCitedAnswer());
         out.add(rerankedBrief());
@@ -78,6 +79,25 @@ public final class PipelineSamples {
                 "The embedding models timed and the fastest endpoint activated, then two cores built "
                         + "from topics.",
                 List.of("embeddings", "ingest"), steps);
+    }
+
+    /**
+     * The seeded Ollama endpoints of the LLM endpoint index pinged on one short prompt, each call
+     * timed: the ping times, the model list every host serves and the fastest host, kept with the
+     * run in knowledge_pipeline_runs.
+     */
+    private static Map<String, Object> ollamaSpeedTest() {
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> ping = step("s1", "speedTest");
+        ping.put("runs", 2);
+        steps.add(ping);
+        return pipeline("ollama-speed-test", "Ollama speed test",
+                "The Ollama endpoints of the LLM endpoint index - ollama, ollama-https, ollama-docker, "
+                        + "ollama-host, ollama-ngrok - pinged on one short prompt and scored on that ping "
+                        + "against the chat calls they actually answered in the usage log: the ping "
+                        + "times, the real call times, the scores, the model list every host serves and "
+                        + "the fastest of them, stored with the run.",
+                List.of("performance", "models", "ollama"), steps);
     }
 
     /** The embedding models of every LLM endpoint timed on one probe: which one answers fastest. */

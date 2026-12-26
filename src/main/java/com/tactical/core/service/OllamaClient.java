@@ -241,6 +241,44 @@ public class OllamaClient {
     }
 
     /**
+     * One completion from a named endpoint and model, whatever is active: the speed test pings the
+     * hosts of the index, so it must be able to reach the ones that are not active. The budget of
+     * the active endpoint is not charged, exactly as with a named-endpoint embedding.
+     */
+    public String chat(List<Map<String, String>> messages, LlmEndpoints.LlmEndpoint endpoint, String model) {
+        return complete(endpoint, model, messages, "chat");
+    }
+
+    /**
+     * One ping on a named endpoint, recorded as its own operation: the speed test's own probes stay
+     * out of the chat timings its ranking is checked against, so a host is never scored on the
+     * pings it just answered.
+     */
+    public String ping(LlmEndpoints.LlmEndpoint endpoint, String model, String probe) {
+        return complete(endpoint, model, List.of(Map.of("role", "user", "content", probe)), "ping");
+    }
+
+    /** One non-streaming completion on a named endpoint, recorded under the operation given. */
+    private String complete(LlmEndpoints.LlmEndpoint endpoint, String model,
+                            List<Map<String, String>> messages, String operation) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", model);
+        body.put("messages", messages);
+        body.put("stream", false);
+        long started = System.nanoTime();
+        JsonNode json = send(endpoint, "POST", "/chat/completions", body);
+        usage.record(operation, endpoint.id(), model, userPrompt(messages),
+                json.path("usage").path("prompt_tokens").asInt(0),
+                json.path("usage").path("completion_tokens").asInt(0),
+                (System.nanoTime() - started) / 1_000_000L);
+        String content = json.path("choices").path(0).path("message").path("content").asText("");
+        if (content.isBlank()) {
+            throw new ApiException(502, "The model returned an empty answer");
+        }
+        return content;
+    }
+
+    /**
      * Reads the SSE stream the host writes and hands every content delta to the consumer the
      * moment it arrives, so a caller can forward it to a browser without buffering the answer.
      */

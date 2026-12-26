@@ -20,7 +20,8 @@ public final class Dtos {
      * One chat request. Send either prompt or messages; persona names a registry entry and model
      * overrides the configured chat model for this turn only.
      */
-    public record ChatRequest(String prompt, List<Message> messages, String model, String persona) {
+    public record ChatRequest(String prompt, List<Message> messages, String model, String persona,
+                              Boolean network) {
     }
 
     /** One stored turn of a conversation: its role, and the text or content parts it carries. */
@@ -31,11 +32,12 @@ public final class Dtos {
      * A conversation body. metadata is the map a client hangs its own keys on, messages are the
      * turns to store, and items is the OpenAI spelling of the same list. persona names the voice
      * outright; without it the last user message is routed to one. model overrides the configured
-     * chat model for this turn, and reply=false stores the turns without answering them.
+     * chat model for this turn, reply=false stores the turns without answering them, and network
+     * turns the persona network off for this body (it is on by default).
      */
     public record ConversationRequest(Map<String, Object> metadata,
                                       @JsonAlias("items") List<ConversationTurn> messages,
-                                      String persona, String model, Boolean reply) {
+                                      String persona, String model, Boolean reply, Boolean network) {
     }
 
     /**

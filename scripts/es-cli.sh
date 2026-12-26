@@ -14,10 +14,17 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
 
+# The compose files are in docker/, so every call names the file - and a .env at the project root is
+# passed explicitly, because compose would look for it in that folder instead.
+ENV_FILE=""
+[ -f "$HERE/.env" ] && ENV_FILE="--env-file .env"
+COMPOSE=(docker compose -f docker/docker-compose.yml $ENV_FILE)
+
 # The container is started once and kept up, so each command is an exec into it - a fraction of a
-# second - instead of a container of its own. For a shell inside it: docker compose exec -it es-cli sh
-if ! docker compose --profile cli ps --status running --services es-cli | grep -qx es-cli; then
-  docker compose --profile cli up -d es-cli >&2
+# second - instead of a container of its own. For a shell inside it:
+# docker compose -f docker/docker-compose.yml exec -it es-cli sh
+if ! "${COMPOSE[@]}" --profile cli ps --status running --services es-cli | grep -qx es-cli; then
+  "${COMPOSE[@]}" --profile cli up -d es-cli >&2
 fi
 
-exec docker compose exec -T es-cli es-cli "$@"
+exec "${COMPOSE[@]}" exec -T es-cli es-cli "$@"

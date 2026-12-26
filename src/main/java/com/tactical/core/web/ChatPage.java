@@ -73,6 +73,8 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 #conversation { max-width: 300px; }
 #persona { max-width: 240px; }
 #status { font-size: 12px; letter-spacing: 1px; color: rgba(0,255,204,0.65); }
+#network { accent-color: #00ffcc; width: 15px; height: 15px; margin: 0; cursor: pointer; }
+#networknote { color: rgba(214,255,250,0.55); letter-spacing: 1px; text-transform: none; }
 @media (max-width: 620px) {
   body { font-size: 14px; }
   header, main, form { padding-left: 12px; padding-right: 12px; }
@@ -90,6 +92,11 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   <div class="host">
     <label for="persona">voice</label>
     <select id="persona"></select>
+  </div>
+  <div class="host">
+    <label for="network">network</label>
+    <input id="network" type="checkbox">
+    <span id="networknote">personas plan, hand off, merge</span>
   </div>
   <div class="host">
     <label for="conversation">thread</label>
@@ -118,6 +125,8 @@ var sendButton = document.getElementById('send');
 var hostNote = document.getElementById('hostnote');
 var conversationSelect = document.getElementById('conversation');
 var personaSelect = document.getElementById('persona');
+/* on: the turn is planned into subtasks and answered by several personas, off: one voice streams */
+var networkToggle = document.getElementById('network');
 /* the turns of the open thread; not named "history", which a browser already owns */
 var threadTurns = [];
 
@@ -336,6 +345,27 @@ async function send() {
   try {
     var request = { messages: turns };
     if (personaSelect.value) request.persona = personaSelect.value;
+    /* the network answers in one piece: a plan, the persona calls behind it, then the merged answer */
+    if (networkToggle.checked) {
+      request.network = true;
+      statusLine.textContent = 'the persona network is planning on ' + select.value + ' ...';
+      var answered = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request)
+      });
+      var payload = await answered.json();
+      if (!answered.ok) throw new Error(payload.error || 'HTTP ' + answered.status);
+      answer = payload.answer || '';
+      box.textContent = answer || '(the network returned no answer)';
+      var trace = payload.network || {};
+      statusLine.textContent = (trace.personas || []).join(' + ')
+        + ' / ' + ((trace.plan || []).length) + ' subtasks / '
+        + (trace.contextChars || 0) + ' chars of context';
+      threadTurns = answer ? turns.concat([{ role: 'assistant', content: answer }]) : turns;
+      await store(turns, answer);
+      return;
+    }
     var response = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

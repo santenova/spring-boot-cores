@@ -4,10 +4,12 @@ import com.tactical.core.api.Dtos.ConversationRequest;
 import com.tactical.core.api.Dtos.ConversationTurn;
 import com.tactical.core.service.ConversationChat;
 import com.tactical.core.service.ConversationService;
+import com.tactical.core.service.PersonaNetwork;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,11 +32,20 @@ public class ConversationController {
 
     private final ConversationService conversations;
     private final ConversationChat chat;
+    private final PersonaNetwork network;
+    private final boolean networkByDefault;
 
-    /** Wires the store and the voice a new user turn is answered by. */
-    public ConversationController(ConversationService conversations, ConversationChat chat) {
+    /**
+     * Wires the store, the single voice a turn is answered by when the network is off, and the
+     * persona network that answers it otherwise. tactical.network.enabled=false turns the network
+     * back off for every conversation.
+     */
+    public ConversationController(ConversationService conversations, ConversationChat chat,
+                                  PersonaNetwork network, Environment env) {
         this.conversations = conversations;
         this.chat = chat;
+        this.network = network;
+        this.networkByDefault = env.getProperty("tactical.network.enabled", Boolean.class, Boolean.TRUE);
     }
 
     @PostMapping
@@ -46,8 +57,14 @@ public class ConversationController {
     public Map<String, Object> create(@RequestBody(required = false) ConversationRequest request) {
         ConversationRequest body = request == null ? empty() : request;
         List<Map<String, Object>> messages = turns(body.messages());
-        return conversations.create(body.metadata(), messages,
-                chat.reply(body.persona(), messages, body.model(), answered(body)));
+        String id = ConversationService.newId();
+        Map<String, Object> trace = new LinkedHashMap<>();
+        Map<String, Object> conversation = conversations.create(body.metadata(), messages,
+                reply(id, body, messages, answered(body), trace), id);
+        if (!trace.isEmpty()) {
+            conversation.put("network", trace);
+        }
+        return conversation;
     }
 
     @GetMapping
@@ -90,11 +107,38 @@ public class ConversationController {
         if (messages != null) {
             thread.addAll(messages);
         }
+        Map<String, Object> trace = new LinkedHashMap<>();
         return conversations.update(id, body.metadata(), messages,
-                        chat.reply(body.persona(), thread, body.model(),
-                                answered(body) && messages != null && !messages.isEmpty()))
-                .map(ResponseEntity::ok)
+                        reply(id, body, thread, answered(body) && messages != null && !messages.isEmpty(), trace))
+                .map(conversation -> {
+                    if (!trace.isEmpty()) {
+                        conversation.put("network", trace);
+                    }
+                    return ResponseEntity.ok(conversation);
+                })
                 .orElseGet(() -> missing(id));
+    }
+
+    /**
+     * The answer to the last user turn: the persona network by default, so a request no single
+     * context window holds is still answered, and the single voice when the body turns the network
+     * off with network=false. The trace of a network turn is handed back to the caller to add to
+     * the response, never written into the messages.
+     */
+    private ConversationChat.Reply reply(String id, ConversationRequest body, List<Map<String, Object>> messages,
+                                         boolean enabled, Map<String, Object> trace) {
+        if (!enabled) {
+            return null;
+        }
+        if (networkByDefault || Boolean.TRUE.equals(body.network())) {
+            PersonaNetwork.Result result = network.answer(id, messages, body.persona(), body.model(), null, null);
+            if (result != null) {
+                trace.putAll(PersonaNetwork.describe(result));
+                return new ConversationChat.Reply(result.persona(), result.personaName(), result.reason(),
+                        result.answer(), result.model());
+            }
+        }
+        return chat.reply(body.persona(), messages, body.model(), enabled);
     }
 
     @DeleteMapping("/{id}")
@@ -127,7 +171,7 @@ public class ConversationController {
 
     /** An empty body, so a call that sends none reads like one that sent no fields. */
     private static ConversationRequest empty() {
-        return new ConversationRequest(null, null, null, null, null);
+        return new ConversationRequest(null, null, null, null, null, null);
     }
 
     /** Whether the last user turn is answered: on unless the body turns it off with reply=false. */

@@ -30,7 +30,7 @@ public class PipelineService {
     /** The step types the runner executes; anything else is refused before it is stored. */
     public static final Set<String> STEP_TYPES =
             Set.of("search", "tagCounts", "rerank", "rag", "llm", "enhance", "expertise", "embedding",
-                    "fileImport", "ingest");
+                    "speedTest", "fileImport", "ingest");
 
     /** The three retrieval modes a search step may name. */
     private static final Set<String> MODES = Set.of("text", "knn", "hybrid");
@@ -234,7 +234,7 @@ public class PipelineService {
     }
 
     /**
-     * Writes the thirty sample pipelines into the index. A pipeline that is already stored is left
+     * Writes the thirty-one sample pipelines into the index. A pipeline that is already stored is left
      * alone unless replace is on, so seeding twice never overwrites a definition that was edited.
      */
     public Map<String, Object> seed(boolean replace) {

@@ -4,7 +4,7 @@
 # without it, a revocation, and the audit trail of all of it.
 #
 #   scripts/keycloak-seed.sh          # the realm, the client, the role and the test user first
-#   docker compose up -d --build
+#   ./start.sh --auth --build         # the stack with the session gateway on
 #   scripts/session-check.sh          # https://localhost, the seeded test user
 #
 # It expects the gateway in enforce mode (SESSION_MODE=enforce, the default): observe refuses nothing,

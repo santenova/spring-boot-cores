@@ -29,6 +29,7 @@ GET|/api/llm/endpoints|The endpoint index: the active id and every host, with wh
 POST|/api/llm/endpoints|Define or replace one OpenAI-compatible host, id slugged from the body or the label
 POST|/api/llm/endpoints/{id}/activate|Make one endpoint the host every model call goes to
 DELETE|/api/llm/endpoints/{id}|Remove one endpoint and report the new active id
+POST|/api/llm/route|One prompt answered by the fastest working endpoint: the Ollama hosts ranked, the fastest called, a failed host passed over
 POST|/api/llm/embeddings/benchmark|Every embedding model of the index timed on one probe, fastest first
 GET|/api/llm/usage|The calls made, the input and output tokens, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint
 ## API keys
@@ -43,14 +44,19 @@ POST|/api/personas/import|Import a persona export and mirror it into knowledge_p
 DELETE|/api/personas/{id}|Remove one persona from the registry
 POST|/api/personas/route|The persona that should answer this prompt, why, and the answer in that voice
 ## Chat
-POST|/api/chat|One complete answer, optionally framed by a persona
+POST|/api/chat|One complete answer, optionally framed by a persona; network=true answers it through the persona network
 POST|/api/chat/stream|The same answer as SSE frames: deltas, then a done frame carrying tokens
 ## Conversations
-POST|/api/chat/conversation|Create an OpenAI-shaped conversation, answering its last user turn
+POST|/api/chat/conversation|Create an OpenAI-shaped conversation, answering its last user turn through the persona network
 GET|/api/chat/conversation|The newest conversations first, in the list envelope
 GET|/api/chat/conversation/{id}|One conversation, 404 in the OpenAI error envelope
-POST|/api/chat/conversation/{id}|Append the turns the body carries and answer the last user turn
+POST|/api/chat/conversation/{id}|Append the turns the body carries and answer the last user turn through the network; network=false answers in one voice
 DELETE|/api/chat/conversation/{id}|Delete one conversation
+## Persona network
+POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before
+GET|/api/network/state/{conversation}|The summary, the last plan and the last handoffs the network keeps for a conversation
+## Genetic selection
+GET|/api/network/genomes|The genetic layer's settings and every stored genome, with its vital personas, its moderator, its division, its score and the messages, characters and tokens it produced
 ## Text
 GET|/api/text/modes|The four modes and every named pass each one carries
 POST|/api/text/transform|Correct, translate, improve or vary a text, with an optional named pass

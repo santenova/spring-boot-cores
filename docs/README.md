@@ -1,6 +1,6 @@
 # tactical-core API reference
 
-Every endpoint the service answers, as Markdown: 143 calls in 17 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
+Every endpoint the service answers, as Markdown: 152 calls in 19 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
 
 - **Base URL** - `http://localhost:8080` unless a command names another host.
 - **Keys** - with `tactical.security.enabled` on, every `/api` call carries a key in `X-API-Key` or as `Authorization: Bearer`. An unknown or missing key answers 401, a key over its per-minute rate answers 429. The documentation page, the chat page, `/api/health`, `/api/help` and the telemetry socket stay open.
@@ -15,13 +15,15 @@ Every endpoint the service answers, as Markdown: 143 calls in 17 areas, one file
 | --- | --- | --- |
 | [INSTALLATION](endpoints/install.md) | 5 | Does the service answer, and does it see both dependencies? |
 | [API KEYS](endpoints/keys.md) | 3 | Who may call the service. Off by default; with tactical.security.enabled on, every /api call needs a key over X-API-Key or Authorization: Bearer, each key is limited per minute, and the key id is named in every usage... |
-| [LLM ENDPOINTS](endpoints/llm.md) | 8 | Every OpenAI-compatible host the service can talk to, one entry each and exactly one active. |
+| [LLM ENDPOINTS](endpoints/llm.md) | 9 | Every OpenAI-compatible host the service can talk to, one entry each and exactly one active. |
 | [PIPELINES](endpoints/pipeline.md) | 14 | A pipeline is a JSON document in knowledge_pipelines: an ordered list of searches, tag counts, cited answers, model passes, embedding benchmarks, directory imports and core ingests. |
 | [FILE INGESTION](endpoints/ingest.md) | 25 | A file becomes an index: its records are read, the mapping inferred, every record bulk indexed. |
 | [SEARCH & INSIGHT](endpoints/search.md) | 9 | One body, three retrieval modes, then the five insight calls over the hits a search returned: a summary, the keywords to try next, the questions left open, the evidence gaps, and an inventory of what was retrieved. |
 | [RAG](endpoints/rag.md) | 2 | Hits are traced back to the documents they came from, and the answer cites its sources by number. |
 | [QUEUES](endpoints/queue.md) | 6 | A queue is a stored prompt and a list of strings: one model call per string, with the prompt in front of it. |
-| [CHAT & PERSONAS](endpoints/chat.md) | 15 | A persona is imported or defined once, then named in the body; the answer reports which one framed it. |
+| [CHAT & PERSONAS](endpoints/chat.md) | 16 | A persona is imported or defined once, then named in the body; the answer reports which one framed it. |
+| [PERSONA NETWORK](endpoints/network.md) | 5 | One request that no single context window can hold. |
+| [GENETIC SELECTION](endpoints/evolve.md) | 2 | An isolated layer over the persona network: it evolves three genes - the vital personas, the moderator and the division of the request into subtasks - one generation per turn of a conversation with the same persona pool. |
 | [TEXT TRANSFORMS](endpoints/text.md) | 12 | One endpoint, four modes, and named passes inside each: grammar, consistency, formatting, clarity and bias for correction; direct and transcreation for translation; concise, expand, flow, vocabulary and SEO for... |
 | [PROMPT ENHANCEMENT](endpoints/prompt.md) | 5 | One rough prompt in, one prompt a model can act on out: the role, the context, the constraints and the format, plus what was added. |
 | [SOLUTION](endpoints/solution.md) | 3 | A task in, a solution out, as a pipeline of three steps: the task is sharpened, the expertise areas it needs are ranked across the persona registry, and the answer is written in the voice that fits. |
@@ -50,6 +52,7 @@ Every endpoint the service answers, as Markdown: 143 calls in 17 areas, one file
 | WS | `/ws/telemetry` | [LLM ENDPOINTS](endpoints/llm.md) |
 | POST | `/api/llm/endpoints/{id}/activate` | [LLM ENDPOINTS](endpoints/llm.md) |
 | DELETE | `/api/llm/endpoints/{id}` | [LLM ENDPOINTS](endpoints/llm.md) |
+| POST | `/api/llm/route` | [LLM ENDPOINTS](endpoints/llm.md) |
 | POST | `/api/llm/embeddings/benchmark` | [LLM ENDPOINTS](endpoints/llm.md) |
 | GET | `/api/pipeline` | [PIPELINES](endpoints/pipeline.md) |
 | GET | `/api/pipeline/components` | [PIPELINES](endpoints/pipeline.md) |
@@ -122,6 +125,14 @@ Every endpoint the service answers, as Markdown: 143 calls in 17 areas, one file
 | GET | `/api/personas/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
 | DELETE | `/api/personas/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
 | POST | `/api/personas/route` | [CHAT & PERSONAS](endpoints/chat.md) |
+| POST | `/api/network/chat` | [CHAT & PERSONAS](endpoints/chat.md) |
+| POST | `/api/network/chat` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (a long request)` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (continued)` | [PERSONA NETWORK](endpoints/network.md) |
+| GET | `/api/network/state/{conversation}` | [PERSONA NETWORK](endpoints/network.md) |
+| GET | `/api/network/genomes` | [PERSONA NETWORK](endpoints/network.md) |
+| GET | `/api/network/genomes` | [GENETIC SELECTION](endpoints/evolve.md) |
+| GET | `/api/network/genomes (one pool)` | [GENETIC SELECTION](endpoints/evolve.md) |
 | GET | `/api/text/modes` | [TEXT TRANSFORMS](endpoints/text.md) |
 | POST | `/api/text/transform (correct)` | [TEXT TRANSFORMS](endpoints/text.md) |
 | POST | `/api/text/transform (translate)` | [TEXT TRANSFORMS](endpoints/text.md) |

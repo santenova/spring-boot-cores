@@ -3,18 +3,24 @@
 # and one user, with the role granted to that user. Everything that is already there is left
 # alone, so the script can be run again after a partial run without creating duplicates.
 #
-#   docker compose up -d keycloak
+#   ./start.sh                                     # the stack, Keycloak included
 #   scripts/keycloak-seed.sh                       # realm tactical, client tactical-api
 #   scripts/keycloak-seed.sh myrealm
 #   KC_ADMIN=admin KC_PASSWORD=admin scripts/keycloak-seed.sh
 #
 # The admin console answers on http://localhost:8081/admin with the bootstrap admin of
-# docker-compose.yml. Nothing has to be installed on the host: every call is made with kcadm.sh
-# inside the Keycloak container.
+# docker/docker-compose.yml. Nothing has to be installed on the host: every call is made with
+# kcadm.sh inside the Keycloak container.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
+
+# The compose files are in docker/, so every call names the file - and a .env at the project root is
+# passed explicitly, because compose would look for it in that folder instead.
+ENV_FILE=""
+[ -f "$HERE/.env" ] && ENV_FILE="--env-file .env"
+COMPOSE=(docker compose -f docker/docker-compose.yml $ENV_FILE)
 
 REALM="${1:-tactical}"
 # Inside the container Keycloak listens on 8080; 8081 is only its host port.
@@ -35,12 +41,12 @@ USERNAME="${KC_USER:-test.user}"
 USER_PASSWORD="${KC_USER_PASSWORD:-test1234}"
 USER_EMAIL="${KC_USER_EMAIL:-test.user@example.com}"
 
-kcadm() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
+kcadm() { "${COMPOSE[@]}" exec -T keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
 say() { printf '\n== %s ==\n' "$*"; }
 did() { printf '  %s\n' "$*"; }
 
-if ! docker compose ps --status running --services | grep -qx keycloak; then
-  printf 'keycloak is not running: docker compose up -d keycloak\n' >&2
+if ! "${COMPOSE[@]}" ps --status running --services | grep -qx keycloak; then
+  printf 'keycloak is not running: ./start.sh, or docker compose -f docker/docker-compose.yml up -d keycloak\n' >&2
   exit 1
 fi
 

@@ -49,6 +49,10 @@ public final class PipelineComponents {
                 "Every embedding model of the LLM endpoint index timed on one probe, fastest first",
                 "POST", "/api/llm/embeddings/benchmark", List.of("text", "runs", "models", "activate"),
                 steps(step("embedding", Map.of("runs", 2)))));
+        out.add(component("llm.speedtest", "Ollama speed test",
+                "The Ollama endpoints of the LLM endpoint index pinged on one short prompt and scored on that ping against the chat calls they actually answered, with the model list each host serves",
+                "POST", "/api/llm/endpoints", List.of("endpoints", "runs", "probe"),
+                steps(step("speedTest", Map.of("runs", 2)))));
         out.add(component("ingest.directory", "Directory of files",
                 "Every .json file of a directory imported into one index, one file after another",
                 "POST", "/api/ingest/file",

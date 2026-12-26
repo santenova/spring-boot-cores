@@ -141,10 +141,18 @@ async timeout is raised to ten minutes in application.yml.
 
 ## Run it with Docker Compose
 
-The whole stack is in docker-compose.yml: the API built from the Dockerfile, Elasticsearch with a
-named volume for its indices, Ollama with a named volume for its models, nginx in front of Ollama,
-a one-shot job that pulls the models, and Keycloak for identity. No local JDK, Maven,
+The whole stack is in docker/docker-compose.yml: the API built from docker/Dockerfile, Elasticsearch
+with a named volume for its indices, Ollama with a named volume for its models, nginx in front of
+Ollama, a one-shot job that pulls the models, and Keycloak for identity. No local JDK, Maven,
 Elasticsearch, Ollama or Keycloak is needed for this path.
+
+Everything the stack needs is in docker/, next to each other and away from the sources: the image,
+the compose files and their overlays, the nginx template with its certs, and the CLI's images.
+Compose resolves the paths inside those files against that folder, so the commands below go through
+start.sh - or set COMPOSE_FILE once (a .env copied from .env.example carries it) and a plain
+docker compose command from the project root works as written:
+
+    ./start.sh --build
 
 The jar is built when the image is built, so the app container only starts it: it runs in the
 background with its output in /app/tactical.log, and the entrypoint waits for /api/health before
@@ -160,9 +168,9 @@ stack, where the Compose service names resolve:
     docker compose exec app scripts/import-personas.sh
     docker compose exec app ls /app            # pom.xml sample-data scripts src target
 
-    docker compose up -d --build
+    ./start.sh --build
 
-    # ollama-pull pulls the models named in docker-compose.yml once ollama is healthy
+    # ollama-pull pulls the models named in docker/docker-compose.yml once ollama is healthy
     # (qwen3:0.6b and qwen3:latest by default); anything else is pulled the same way
     docker compose logs ollama-pull
     docker compose exec ollama ollama pull llama3
@@ -182,9 +190,9 @@ stack, where the Compose service names resolve:
 | app | 8080 | the jar from the Dockerfile, ES_URL and OLLAMA_BASE_URL pointed at the two services below |
 | elasticsearch | 9200 | a single node with security off, indices in the es-data volume; 9200 answers on the host |
 | ollama | 11434 | the model host, its OpenAI-compatible API at /v1, models in the ollama volume; bound to 127.0.0.1 in development |
-| ollama-pull | - | a one-shot job: pulls the models docker-compose.yml names once ollama is healthy, then exits |
+| ollama-pull | - | a one-shot job: pulls the models docker/docker-compose.yml names once ollama is healthy, then exits |
 | nginx | 80, 443 | one HTTPS door for the whole stack: /v1 to Ollama, everything else to the service, HTTP redirected to HTTPS |
-| certs | - | a one-shot job: writes a self-signed pair into nginx/certs when the folder holds none, then exits |
+| certs | - | a one-shot job: writes a self-signed pair into docker/nginx/certs when the folder holds none, then exits |
 | keycloak | 8081 | Keycloak in dev mode, admin console at /admin, the realm in the keycloak-data volume |
 | es-cli-http | - | the schema-aware CLI behind a small HTTP endpoint, which is what the seeded es-cli tool calls; on the stack network only |
 
@@ -208,11 +216,11 @@ shows in that answer instead of in a container that never comes up.
 
 ### Development and production
 
-docker-compose.yml is the development file, and it publishes Ollama on the loopback address, which is
-the one the service and .env.example already point at - so the plain command is all a local session
-needs:
+docker/docker-compose.yml is the development file, and it publishes Ollama on the loopback address,
+which is the one the service and .env.example already point at - so the plain command is all a local
+session needs:
 
-    docker compose up -d --build
+    ./start.sh --build
     curl -s http://127.0.0.1:11434/api/tags
     curl -s http://127.0.0.1:11434/v1/models
 
@@ -222,15 +230,15 @@ change the port mapping:
 
 | Overlay | Binds 11434 | Use it for |
 | --- | --- | --- |
-| docker-compose.lan.yml | 0.0.0.0:11434 | another device on the network - a phone, a tablet, a second computer |
-| docker-compose.prod.yml | nothing | a deployment: the mapping is reset, so /v1 through nginx is the only door |
+| docker/docker-compose.lan.yml | 0.0.0.0:11434 | another device on the network - a phone, a tablet, a second computer |
+| docker/docker-compose.prod.yml | nothing | a deployment: the mapping is reset, so /v1 through nginx is the only door |
 
     # another device on the same network, by this machine's own address
-    docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d
+    ./start.sh --lan
     curl -s http://<this-machine>:11434/api/tags
 
     # the production shape: nothing published for Ollama
-    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+    ./start.sh --prod
 
 start.sh puts that list together, so the overlays are named once and in the right order:
 
@@ -257,7 +265,7 @@ CUDA on a card, against plain CPU inference. Docker Desktop on macOS cannot pass
 container at all; on Linux, and on Windows through WSL2, the GPU overlay does it, with the NVIDIA
 driver installed:
 
-    docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+    ./start.sh --gpu
     docker compose exec ollama nvidia-smi        # the card, as the container sees it
 
 Where the card cannot be passed in, keep the models on the host install and the rest of the stack in
@@ -322,7 +330,7 @@ proxy carries, and it is what the service itself uses for every model call:
 The /v1 path is passed through unchanged, so the OpenAI-compatible surface answers through the
 proxy exactly as it does on the daemon:
 
-    # nginx/certs starts empty, so the certs job in docker-compose.yml writes a self-signed pair
+    # docker/nginx/certs starts empty, so the certs job in docker/docker-compose.yml writes a pair
     # for OLLAMA_SERVER_NAME into it before nginx starts; scripts/make-certs.sh does the same by
     # hand, and docker compose logs certs says which of the two happened
     docker compose logs certs
@@ -341,10 +349,10 @@ proxy exactly as it does on the daemon:
     curl -sI http://localhost | head -1
 
 For a real name and a real certificate, mount the pair instead of generating it: put fullchain.pem
-and privkey.pem in nginx/certs (a symlink to /etc/letsencrypt/live/<name>/ works too), and set
-OLLAMA_SERVER_NAME to that name - in a .env file next to docker-compose.yml, or in your shell
-before docker compose up. The two ssl_certificate lines in the template name the paths inside the
-container, so a different layout means editing those two lines as well.
+and privkey.pem in docker/nginx/certs (a symlink to /etc/letsencrypt/live/<name>/ works too), and set
+OLLAMA_SERVER_NAME to that name - in a .env file at the project root, which start.sh passes to
+compose, or in your shell before ./start.sh. The two ssl_certificate lines in the template name the
+paths inside the container, so a different layout means editing those two lines as well.
 
 The app itself talks to Ollama directly over the Compose network rather than through nginx: the
 proxy is the door for clients outside the stack, and routing the service's own model calls through
@@ -369,7 +377,7 @@ to be installed on the host:
 | realm role | analyst | a plain realm role, granted to the test user |
 | user | test.user / test1234 | enabled, email verified, with the analyst role |
 
-    docker compose up -d keycloak
+    ./start.sh keycloak                 # just that service, out of the same compose files
     scripts/keycloak-seed.sh
 
     # every object it created, read back from the admin API
@@ -401,7 +409,7 @@ answers exactly as it would have. Nothing is refused, so no line of code and no 
 opened up first. /api/session/status reports the mode it is in, which is why scripts/session.sh and
 the CLI skip their login while the gateway only watches, and the trail is read as always:
 
-    SESSION_MODE=observe docker compose up -d app
+    SESSION_MODE=observe ./start.sh app
     curl -sk https://localhost/api/session/status          # {"enabled":true,"mode":"observe",...}
     curl -sk https://localhost/api/session/audit           # the REQUEST lines, user or anonymous
 
@@ -418,13 +426,13 @@ carries the refusals, and every call needs a session again.
 The development file leaves the gateway off: SESSION_ENABLED is false, so every call answers without
 a login, nothing is refused and nothing reaches the trail. That is the shape a session on search,
 ingest or pipelines wants. For work on the login, the session surface or the audit trail,
-docker-compose.auth.yml turns it on:
+docker/docker-compose.auth.yml turns it on:
 
-    scripts/keycloak-seed.sh                                       # once, if it was never seeded
-    docker compose -f docker-compose.yml -f docker-compose.auth.yml up -d
-    open https://localhost/                                        # redirected to the Keycloak login
+    scripts/keycloak-seed.sh                # once, if it was never seeded
+    ./start.sh --auth                       # the stack, gated by the Keycloak login
+    open https://localhost/                 # redirected to the Keycloak login
 
-docker-compose.prod.yml turns it on as well, so a deployment is gated whatever the development
+docker/docker-compose.prod.yml turns it on as well, so a deployment is gated whatever the development
 default is. SESSION_MODE still picks what the gateway does there - enforce refuses a call without a
 session, observe lets it through and writes it to the trail - and the switch back is the same
 command without the overlay. The realm lives in its volume, so the seeded client and test user are
@@ -560,17 +568,20 @@ takes the service down. Each entry carries its own optional basic auth credentia
       pom.xml
       .env.example
       README.md
-      Dockerfile                      the service image: Maven builds the jar, a JRE runs it
       .dockerignore                   what the build context leaves out
-      docker-compose.yml              the stack: app, Elasticsearch, Ollama, nginx, Keycloak
-      docker-compose.lan.yml          overlay: publishes Ollama on every interface, for another device
-      docker-compose.prod.yml         overlay: the production shape, nothing published for Ollama
-      docker-compose.auth.yml         overlay: the session gateway on, for a login or the trail
-      docker-compose.gpu.yml          overlay: gives the Ollama container an NVIDIA card, on Linux
       start.sh                        the stack with the overlays named: --auth, --gpu, --lan, --prod
-      nginx/templates/default.conf.template  the nginx config, rendered with OLLAMA_SERVER_NAME
+      docker/                         everything the stack needs to run, out of the way of the sources
+        Dockerfile                    the service image: Maven builds the jar, a JRE runs it
+        docker-compose.yml            the stack: app, Elasticsearch, Ollama, nginx, Keycloak
+        docker-compose.lan.yml        overlay: publishes Ollama on every interface, for another device
+        docker-compose.prod.yml       overlay: the production shape, nothing published for Ollama
+        docker-compose.auth.yml       overlay: the session gateway on, for a login or the trail
+        docker-compose.gpu.yml        overlay: gives the Ollama container an NVIDIA card, on Linux
+        nginx/templates/default.conf.template  the nginx config, rendered with OLLAMA_SERVER_NAME
                                       and OLLAMA_UPSTREAM on start
-      nginx/certs/                    fullchain.pem and privkey.pem, mounted into nginx
+        nginx/certs/                  fullchain.pem and privkey.pem, mounted into nginx
+        npm/Dockerfile                the schema-aware Elasticsearch CLI as an image of its own
+        npm/Dockerfile.http           the same CLI behind the HTTP endpoint the tool registry calls
       scripts/make-certs.sh           a self-signed pair for a local run
       scripts/keycloak-seed.sh        the Keycloak test set: realm, client, role and user
       scripts/curl-flow.sh            the whole login by curl, then the stack with test data
@@ -581,7 +592,7 @@ takes the service down. Each entry carries its own optional basic auth credentia
       docs/endpoints/*.md             one file per area: the calls as a table, then as curl
       scripts/verify.sh               every pipeline, PASS or FAIL, exit code = failures
       scripts/test.sh                 the same calls as plain curl pipelines
-      scripts/test-pipelines.sh       the thirty sample pipelines only, PASS or FAIL
+      scripts/test-pipelines.sh       the thirty-one sample pipelines only, PASS or FAIL
       scripts/import-personas.sh      imports a persona file into a running service
       scripts/import-samples.sh       loads every file in sample-data into the cluster
       scripts/import-wikipedia.sh     every wikipedia chunk of sample-data/wikipedia into one index
@@ -796,7 +807,7 @@ either a delta or a final done event carrying the token count and the persona.
 
 GET /api/help answers the whole scripted sequence itself, as JSON: twenty-one numbered blocks, each
 with the calls it makes, and each call with its command, its verb and its path, already addressed
-to the host you ask it from. Block 15 runs all thirty seeded pipelines, one command each.
+to the host you ask it from. Block 15 runs all thirty-one seeded pipelines, one command each.
 
     curl -s http://localhost:8080/api/help | jq '.blocks[] | .title'
     curl -s "http://localhost:8080/api/help?core=news&query=risk" | jq '.blocks[4].calls[].command'
@@ -952,14 +963,14 @@ or bearer key: the same check that let the caller in lets the tool through, and 
 up to make them work. Under the compose stack the session gateway therefore applies to them exactly
 as it applies to every other call.
 
-The es-cli tool calls es-cli-http, the CLI behind a small HTTP endpoint (npm/server.mjs,
-npm/Dockerfile.http), because a shell command is not something the registry can make. That wrapper
+The es-cli tool calls es-cli-http, the CLI behind a small HTTP endpoint (docker/npm/server.mjs,
+docker/npm/Dockerfile.http), because a shell command is not something the registry can make. That wrapper
 accepts the CLI's read-only flags only, refuses --es-url so it stays pinned to this stack's cluster,
 runs nothing through a shell, and holds each run to a timeout (ES_CLI_TIMEOUT_MS, 60s by default)
 and an output cap (ES_CLI_MAX_OUTPUT, 20000 characters). The app container reaches it as
 http://es-cli-http:8090 on the stack network. The development file also publishes it on
 127.0.0.1:8090, so it can be tried from this machine - curl localhost:8090/health - while
-docker-compose.prod.yml resets that mapping, so a deployment opens no port for it.
+docker/docker-compose.prod.yml resets that mapping, so a deployment opens no port for it.
 
 ## Endpoints
 
@@ -2039,6 +2050,7 @@ POST /api/pipeline/seed writes them on demand:
 | question-set | kNN, llm (json) | five questions these sources can already answer, as JSON |
 | full-audit | BM25, kNN, hybrid, cited answer | every retriever in one four step run |
 | embedding-benchmark | embedding benchmark | every embedding model of the LLM endpoint index timed on one probe: the fastest first |
+| ollama-speed-test | speed test | the Ollama endpoints of the endpoint index pinged and scored against the chat calls they actually answered: the ping times, the real call times, the scores, the model list each host serves, the fastest host |
 | reranked-cited-answer | hybrid (k 20), rerank (8), cited answer | a wide net reordered on the query's own terms, then a cited answer over the best eight |
 | reranked-brief | BM25 (k 25), rerank (6), llm | a wide keyword net reordered, then a brief over the six that fit best |
 | rerank-only | hybrid (k 30), rerank (10) | the order the reranker produces, with no model call and no embedding |
@@ -2132,19 +2144,20 @@ Every seeded pipeline, with the question its run answers:
 | 15 | question-set | five questions these sources can already answer, as JSON |
 | 16 | full-audit | BM25, kNN, hybrid and a cited answer in one four step run |
 | 17 | embedding-benchmark | every embedding model of the LLM endpoint index timed: the fastest first |
-| 18 | embed-then-ingest | the fastest embedding model activated, then two cores built from topics |
-| 19 | reranked-cited-answer | a 20 hit hybrid net, reordered on the query terms, answered from the best eight |
-| 20 | reranked-brief | a 25 hit keyword net, reordered, then a brief over the six best |
-| 21 | rerank-only | one wide search and the reorder alone: no model call, no embedding |
-| 22 | deep-audit | BM25, kNN, hybrid, the reranker, then a cited answer: five steps |
-| 23 | enhanced-brief | the query sharpened into a brief, a hybrid search, then the answer |
-| 24 | expertise-panel | the query sharpened, the expertise ranked, then a critique in that voice |
-| 25 | tag-questions | tag counts, a search inside the tag path, then five questions, as JSON |
-| 26 | risk-register | every risk with a severity, its evidence and a mitigation, as JSON |
-| 27 | timeline-brief | the events the hits carry, as one timeline, oldest first |
-| 28 | gap-analysis | tag counts and hits, then what the corpus never covers |
-| 29 | reranked-digest | tag counts, a wide net, the reranker, then a one page digest |
-| 30 | next-actions | a cited answer, then the five actions it implies, as JSON |
+| 18 | ollama-speed-test | the Ollama endpoints of the index pinged and scored against their real call times, with the model list each serves |
+| 19 | embed-then-ingest | the fastest embedding model activated, then two cores built from topics |
+| 20 | reranked-cited-answer | a 20 hit hybrid net, reordered on the query terms, answered from the best eight |
+| 21 | reranked-brief | a 25 hit keyword net, reordered, then a brief over the six best |
+| 22 | rerank-only | one wide search and the reorder alone: no model call, no embedding |
+| 23 | deep-audit | BM25, kNN, hybrid, the reranker, then a cited answer: five steps |
+| 24 | enhanced-brief | the query sharpened into a brief, a hybrid search, then the answer |
+| 25 | expertise-panel | the query sharpened, the expertise ranked, then a critique in that voice |
+| 26 | tag-questions | tag counts, a search inside the tag path, then five questions, as JSON |
+| 27 | risk-register | every risk with a severity, its evidence and a mitigation, as JSON |
+| 28 | timeline-brief | the events the hits carry, as one timeline, oldest first |
+| 29 | gap-analysis | tag counts and hits, then what the corpus never covers |
+| 30 | reranked-digest | tag counts, a wide net, the reranker, then a one page digest |
+| 31 | next-actions | a cited answer, then the five actions it implies, as JSON |
 
 The run body is the query alone; model and persona are optional, and a step that carries its own
 wins over the one the run was given. The same thirty commands are block 15 of /api/help, so a
@@ -2232,6 +2245,11 @@ sheet taken from the service always matches this list:
     
     # embedding-benchmark - every embedding model of the LLM endpoint index timed: the fastest first
     curl -s -X POST http://localhost:8080/api/pipeline/embedding-benchmark/run \
+      -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs and marine conservation"}'
+    
+    # ollama-speed-test - the Ollama endpoints of the index pinged and scored against their real call times, with the model list each serves
+    curl -s -X POST http://localhost:8080/api/pipeline/ollama-speed-test/run \
       -H "Content-Type: application/json" \
       -d '{"query":"microplastics in marine food webs and marine conservation"}'
     
@@ -2490,7 +2508,7 @@ project root; only the last two take a while.
     bash scripts/import-wikipedia.sh
 
     # 4  every script, in the order they depend on each other: the personas, then the sample
-    #    documents, then the whole pipeline twice, then the thirty sample pipelines on their own
+    #    documents, then the whole pipeline twice, then the thirty-one sample pipelines on their own
     bash scripts/import-personas.sh \
       && bash scripts/import-samples.sh \
       && bash scripts/verify.sh \
@@ -2505,7 +2523,7 @@ The seven scripts, what each one does and what it takes:
 | scripts/import-samples.sh | loads the 27 documents, the 36,937 quotes and the persona export | the base URL, then a source index name for the documents |
 | scripts/import-wikipedia.sh | posts every source file of sample-data/wikipedia into one index, in name order, each file appended after the last; the folder note and archives are skipped | the base URL, then the index name (articles by default); WIKI_DIR for another folder of source files |
 | scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | the base URL, the core name; VERIFY_QUERY, VERIFY_TIMEOUT |
-| scripts/test-pipelines.sh | the thirty sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
+| scripts/test-pipelines.sh | the thirty-one sample pipelines only: no ingest, no personas, no fixtures | the base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/test.sh | the same calls as plain curl, every response printed in full | the base URL, the core name; TEST_QUERY, TEST_TIMEOUT |
 | scripts/tactical | the API from the shell, one command per task, --json for the raw answer | --base, --key, --json; TACTICAL_BASE, TACTICAL_KEY, TACTICAL_TIMEOUT |
 

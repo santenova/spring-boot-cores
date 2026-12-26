@@ -56,7 +56,7 @@ public class HelpController {
                 # sheet also runs top to bottom as a script:
                 #   bash <(curl -s {base}/api/help?format=text)
                 #
-                #   1 installation         8 RAG synthesis        15 pipelines: all thirty, one run each
+                #   1 installation         8 RAG synthesis        15 pipelines: every one, one run each
                 #   2 personas             9 ingest jobs          16 url ingest
                 #   3 chat                10 export and report    17 s3 ingest
                 #   4 cores               11 one RAG turn         18 sessions
@@ -174,7 +174,7 @@ public class HelpController {
                 curl -s -X POST {base}/api/text/transform -H 'Content-Type: application/json' -d '{"text":"Our checkout conversion dropped 12% after the redesign.","mode":"translate","target":"German"}'
 
                 # 15 pipelines - the stored definitions and the step catalog, then one run of each of
-                # the thirty seeded pipelines, then the lifecycle: create, add a component, run, delete
+                # the seeded pipelines, then the lifecycle: create, add a component, run, delete
                 curl -s {base}/api/pipeline
                 curl -s {base}/api/pipeline/components
                 # hybrid-cited-answer - hybrid search, then a cited answer: the shortest useful run
@@ -211,6 +211,8 @@ public class HelpController {
                 curl -s -X POST {base}/api/pipeline/full-audit/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 # embedding-benchmark - every embedding model of the LLM endpoint index timed: the fastest first
                 curl -s -X POST {base}/api/pipeline/embedding-benchmark/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
+                # ollama-speed-test - the Ollama endpoints of the index pinged and scored against their real call times, with the model list each serves
+                curl -s -X POST {base}/api/pipeline/ollama-speed-test/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 # embed-then-ingest - the fastest embedding model activated, then two cores built from topics
                 curl -s -X POST {base}/api/pipeline/embed-then-ingest/run -H 'Content-Type: application/json' -d '{"query":"{query}"}'
                 # reranked-cited-answer - a 20 hit hybrid net, reordered on the query terms, answered from the best eight
