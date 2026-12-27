@@ -18,7 +18,7 @@ spring:
 tactical:
   ollama:
     # Ollama's OpenAI-compatible surface. Any OpenAI-style host works by changing this URL.
-    base-url: ${OLLAMA_BASE_URL:http://localhost:11434/v1}
+    base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434/v1}
     api-key: ${OLLAMA_API_KEY:ollama}
     chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
     embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
@@ -27,15 +27,27 @@ tactical:
 
   llm:
     # The endpoint every model call goes to: an id from the index below, or one added at runtime
-    # over /api/llm/endpoints. The local ollama entry is always in the index, listed here or not.
-    active: ${LLM_ACTIVE:ollama}
+    # over /api/llm/endpoints. An entry marked active: true becomes the active host; the entry that
+    # reaches this machine from inside a container ships active, every other host ships inactive.
+    active: ${LLM_ACTIVE:ollama-host}
     endpoints:
-      - id: ollama
-        label: Ollama (local)
-        base-url: ${OLLAMA_BASE_URL:http://localhost:11434/v1}
+      # The Ollama on this machine by its loopback address. A container's own 127.0.0.1 is the
+      # container itself, so this entry answers only a run outside Docker: inside the stack use
+      # ollama-host, ollama-docker or the compose service name instead.
+      - id: ollama-local
+        label: Ollama (localhost)
+        base-url: ${OLLAMA_LOCAL_URL:http://127.0.0.1:11434/v1}
         api-key: ${OLLAMA_API_KEY:ollama}
         chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
         embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+        active: false
+      - id: ollama
+        label: Ollama (local)
+        base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434/v1}
+        api-key: ${OLLAMA_API_KEY:ollama}
+        chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
+        embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+        active: false
       - id: openai
         label: OpenAI
         base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
@@ -44,6 +56,7 @@ tactical:
         api-key: ${OPENAI_PROJECT_API_KEY:}
         chat-model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
         embedding-model: ${OPENAI_EMBED_MODEL:text-embedding-3-small}
+        active: false
       # The same Ollama behind the nginx proxy of the compose stack, over TLS on port 443.
       # The stack's certificate is self-signed, so this entry is marked insecure: it alone is
       # reached with a client that accepts the local certificate.
@@ -54,6 +67,7 @@ tactical:
         chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
         embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
         insecure: true
+        active: false
       # Ollama by its compose service name, for a run inside the stack where localhost is the
       # app container itself. Outside it, the entry is simply unreachable.
       - id: ollama-docker
@@ -62,6 +76,7 @@ tactical:
         api-key: ${OLLAMA_API_KEY:ollama}
         chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
         embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+        active: false
       # The same Ollama behind an ngrok tunnel, so a run on another machine can reach it. ngrok
       # terminates TLS with a certificate of its own, so this entry is trusted like any public
       # host and carries no insecure flag.
@@ -71,16 +86,25 @@ tactical:
         api-key: ${OLLAMA_API_KEY:ollama}
         chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
         embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
-      # The Ollama installed on this machine, reached from inside a container. Docker Desktop
-      # publishes it as host.docker.internal, and extra_hosts in docker/docker-compose.yml gives the same
-      # name on Linux. This is the fast path where the container has no card of its own: a host
-      # install runs the model on Metal or CUDA, while a container runs it on the CPU.
+        active: false
+      # The default host: the Ollama installed on this machine, reached from inside a container.
+      # Docker Desktop publishes it as host.docker.internal, and extra_hosts in
+      # docker/docker-compose.yml gives the same name on Linux. This is the fast path where the
+      # container has no card of its own: a host install runs the model on Metal or CUDA, while a
+      # container runs it on the CPU.
       - id: ollama-host
         label: Ollama (this machine)
         base-url: ${OLLAMA_HOST_URL:http://host.docker.internal:11434/v1}
         api-key: ${OLLAMA_API_KEY:ollama}
         chat-model: ${OLLAMA_CHAT_MODEL:llama3:latest}
         embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+        active: true
+
+  network:
+    # The chat model a /api/network turn asks for, in the order it prefers them: the first one the
+    # host serves is used, so a small model such as qwen3:0.6b answers when llama3 is not pulled.
+    # A model named in the request body still wins for that turn.
+    model: ${NETWORK_MODEL:llama3:latest,qwen3:0.6b}
 
   elastic:
     # Which endpoint below is used. Label match is case-insensitive, first entry is the fallback.

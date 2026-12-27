@@ -183,7 +183,7 @@ public class OllamaClient {
         }
         LlmEndpoints.LlmEndpoint active = endpoints.active();
         usage.record("embed", active.id(), model, text,
-                json.path("usage").path("prompt_tokens").asInt(0),
+                tokens(json, "prompt_tokens", text),
                 0, (System.nanoTime() - started) / 1_000_000L);
         double[] values = new double[vector.size()];
         for (int i = 0; i < vector.size(); i++) {
@@ -207,7 +207,7 @@ public class OllamaClient {
             throw new ApiException(502, "The host returned no vector for " + model + " - is it pulled?");
         }
         usage.record("embed", endpoint.id(), model, text,
-                json.path("usage").path("prompt_tokens").asInt(0),
+                tokens(json, "prompt_tokens", text),
                 0, (System.nanoTime() - started) / 1_000_000L);
         double[] values = new double[vector.size()];
         for (int i = 0; i < vector.size(); i++) {
@@ -228,12 +228,12 @@ public class OllamaClient {
         }
         long started = System.nanoTime();
         JsonNode json = send("POST", "/chat/completions", body);
+        String content = json.path("choices").path(0).path("message").path("content").asText("");
         LlmEndpoints.LlmEndpoint active = endpoints.active();
         usage.record("chat", active.id(), model, userPrompt(messages),
-                json.path("usage").path("prompt_tokens").asInt(0),
-                json.path("usage").path("completion_tokens").asInt(0),
+                tokens(json, "prompt_tokens", promptText(messages)),
+                tokens(json, "completion_tokens", content),
                 (System.nanoTime() - started) / 1_000_000L);
-        String content = json.path("choices").path(0).path("message").path("content").asText("");
         if (content.isBlank()) {
             throw new ApiException(502, "The model returned an empty answer");
         }
@@ -246,7 +246,27 @@ public class OllamaClient {
      * the active endpoint is not charged, exactly as with a named-endpoint embedding.
      */
     public String chat(List<Map<String, String>> messages, LlmEndpoints.LlmEndpoint endpoint, String model) {
-        return complete(endpoint, model, messages, "chat");
+        return complete(endpoint, model, messages, "chat", false);
+    }
+
+    /**
+     * The same call with jsonMode, for a turn pinned to one host: the persona network answers every
+     * phase of a turn - its plan, its steps and its merge - on the host the turn chose, so a slow
+     * host is never reached just because it happens to be the active one.
+     */
+    public String chat(List<Map<String, String>> messages, LlmEndpoints.LlmEndpoint endpoint, String model,
+                       boolean jsonMode) {
+        return complete(endpoint, model, messages, "chat", jsonMode);
+    }
+
+    /**
+     * One call of a persona-network turn, recorded under its own operation so the usage log reports
+     * what the network costs apart from a single chat: the plan, each step, the merge and the
+     * summaries all arrive here, on the host the turn chose.
+     */
+    public String network(List<Map<String, String>> messages, LlmEndpoints.LlmEndpoint endpoint,
+                          String model, boolean jsonMode) {
+        return complete(endpoint, model, messages, "network", jsonMode);
     }
 
     /**
@@ -255,23 +275,26 @@ public class OllamaClient {
      * pings it just answered.
      */
     public String ping(LlmEndpoints.LlmEndpoint endpoint, String model, String probe) {
-        return complete(endpoint, model, List.of(Map.of("role", "user", "content", probe)), "ping");
+        return complete(endpoint, model, List.of(Map.of("role", "user", "content", probe)), "ping", false);
     }
 
     /** One non-streaming completion on a named endpoint, recorded under the operation given. */
     private String complete(LlmEndpoints.LlmEndpoint endpoint, String model,
-                            List<Map<String, String>> messages, String operation) {
+                            List<Map<String, String>> messages, String operation, boolean jsonMode) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", false);
+        if (jsonMode) {
+            body.put("response_format", Map.of("type", "json_object"));
+        }
         long started = System.nanoTime();
         JsonNode json = send(endpoint, "POST", "/chat/completions", body);
-        usage.record(operation, endpoint.id(), model, userPrompt(messages),
-                json.path("usage").path("prompt_tokens").asInt(0),
-                json.path("usage").path("completion_tokens").asInt(0),
-                (System.nanoTime() - started) / 1_000_000L);
         String content = json.path("choices").path(0).path("message").path("content").asText("");
+        usage.record(operation, endpoint.id(), model, userPrompt(messages),
+                tokens(json, "prompt_tokens", promptText(messages)),
+                tokens(json, "completion_tokens", content),
+                (System.nanoTime() - started) / 1_000_000L);
         if (content.isBlank()) {
             throw new ApiException(502, "The model returned an empty answer");
         }
@@ -342,11 +365,37 @@ public class OllamaClient {
             throw new ApiException(502, "The model stream was interrupted");
         }
         String text = answer.toString();
-        int count = tokens.get() > 0 ? tokens.get() : text.split("\\s+").length;
+        // a stream that carried no usage object is counted from the text, never written as zero
+        int count = tokens.get() > 0 ? tokens.get() : estimate(text);
+        int promptCount = promptTokens.get() > 0 ? promptTokens.get() : estimate(promptText(messages));
         LlmEndpoints.LlmEndpoint active = endpoints.active();
-        usage.record("chat.stream", active.id(), model, userPrompt(messages), promptTokens.get(), count,
+        usage.record("chat.stream", active.id(), model, userPrompt(messages), promptCount, count,
                 (System.nanoTime() - started) / 1_000_000L);
         return new ChatStream(text, count);
+    }
+
+    /**
+     * The count a host reported, or an estimate from the text when it reported none: roughly four
+     * characters to a token. Some hosts answer a call without a usage object, and the zero that was
+     * written instead made the log, the budget and the telemetry show a call that cost nothing.
+     */
+    private static int tokens(JsonNode json, String field, String text) {
+        int reported = json == null ? 0 : json.path("usage").path(field).asInt(0);
+        return reported > 0 ? reported : estimate(text);
+    }
+
+    /** Roughly four characters to a token, and at least one for anything that was said at all. */
+    private static int estimate(String text) {
+        return text == null || text.isBlank() ? 0 : Math.max(1, text.length() / 4);
+    }
+
+    /** The whole message list as one text, for the prompt count of a host that reported none. */
+    private static String promptText(List<Map<String, String>> messages) {
+        StringBuilder text = new StringBuilder();
+        for (Map<String, String> message : messages) {
+            text.append(message.get("content")).append('\n');
+        }
+        return text.toString();
     }
 
     /** The user's own words of a message list: the last user turn is what the call was asked. */

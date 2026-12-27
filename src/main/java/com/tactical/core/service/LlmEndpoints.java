@@ -37,9 +37,14 @@ public class LlmEndpoints {
         seed();
     }
 
-    /** Reads tactical.llm, then makes sure the local ollama host is always in the index. */
+    /**
+     * Reads tactical.llm, then makes sure the local ollama host is always in the index. An entry
+     * marked active: true becomes the active host, so the seed ships the localhost entry active
+     * and every other host inactive; tactical.llm.active is the fallback when none is flagged.
+     */
     private void seed() {
         TacticalProperties.Llm llm = props.llm();
+        String flagged = null;
         if (llm != null && llm.endpoints() != null) {
             for (TacticalProperties.LlmEndpoint entry : llm.endpoints()) {
                 if (entry == null || entry.id() == null || entry.id().isBlank()) {
@@ -51,6 +56,9 @@ public class LlmEndpoints {
                         model(entry.chatModel(), props.ollama().chatModel()),
                         model(entry.embeddingModel(), props.ollama().embeddingModel()),
                         entry.insecure()));
+                if (entry.active() && flagged == null) {
+                    flagged = id;
+                }
             }
         }
         if (!endpoints.containsKey("ollama")) {
@@ -60,7 +68,7 @@ public class LlmEndpoints {
         for (String id : endpoints.keySet()) {
             budgets.putIfAbsent(id, defaultBudget());
         }
-        active = pick(llm == null ? null : llm.active());
+        active = pick(flagged != null ? flagged : (llm == null ? null : llm.active()));
     }
 
     /** The local host the ollama entry always describes, read from tactical.ollama. */
@@ -101,6 +109,11 @@ public class LlmEndpoints {
     /** Every endpoint with its token, for a caller that must reach each host itself. */
     public synchronized List<LlmEndpoint> all() {
         return new ArrayList<>(endpoints.values());
+    }
+
+    /** One endpoint by id, or null when the index does not hold it. */
+    public synchronized LlmEndpoint byId(String id) {
+        return id == null || id.isBlank() ? null : endpoints.get(slug(id));
     }
 
     /**

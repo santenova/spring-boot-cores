@@ -37,9 +37,11 @@ public class PersonaNetworkController {
     @PostMapping("/chat")
     /**
      * One turn: prompt or messages, an optional persona, model and the two bounds, the categories and
-     * goals a manifest request is written for, and the tools it binds to single subtasks. The answer
-     * comes back with the plan, the tools it ran, every handoff and the size of the context it was
-     * built from.
+     * goals a manifest request is written for, and the tools it binds to single subtasks. endpoint
+     * pins the turn to one host of the index - an id from GET /api/llm/endpoints - and without it the
+     * turn runs on the fastest host the speed test found, never on a slow host just because it is the
+     * active one. The answer comes back with the host it ran on, the plan, the tools it ran, every
+     * handoff and the size of the context it was built from.
      */
     public Map<String, Object> chat(@RequestBody(required = false) Map<String, Object> request) {
         Map<String, Object> body = request == null ? Map.of() : request;
@@ -58,7 +60,7 @@ public class PersonaNetworkController {
                 PersonaNetwork.str(body.get("persona")), PersonaNetwork.str(body.get("model")),
                 number(body.get("budgetChars")), number(body.get("chunkChars")),
                 PersonaNetwork.lists(body.get("categories")), PersonaNetwork.lists(body.get("goals")),
-                PersonaNetwork.toolUses(body.get("tools")));
+                PersonaNetwork.toolUses(body.get("tools")), PersonaNetwork.str(body.get("endpoint")));
         if (result == null) {
             throw new ApiException(400, "The last message is not the user's, so there is nothing to answer");
         }

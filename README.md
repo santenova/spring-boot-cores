@@ -81,7 +81,7 @@ default is the placeholder "ollama". Any OpenAI-compatible key works the same wa
 
 Every setting comes from the environment, with a default in src/main/resources/application.yml:
 
-    OLLAMA_BASE_URL=http://localhost:11434/v1 ES_URL=http://localhost:9200 \
+    OLLAMA_BASE_URL=http://127.0.0.1:11434/v1 ES_URL=http://localhost:9200 \
       java -jar target/tactical-core-0.1.0.jar
 
 ## Docker Compose
@@ -162,11 +162,12 @@ The full list, with a comment each, is .env.example.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| OLLAMA_BASE_URL | http://localhost:11434/v1 | the model host |
+| OLLAMA_BASE_URL | http://127.0.0.1:11434/v1 | the model host |
 | OLLAMA_CHAT_MODEL | llama3:latest | the chat model every call starts from |
 | OLLAMA_EMBED_MODEL | nomic-embed-text | the embedding model |
 | OLLAMA_PROXY_URL / OLLAMA_DOCKER_URL / OLLAMA_HOST_URL / OLLAMA_NGROK_URL | - | the same host by the other roads, one endpoint each |
-| LLM_ACTIVE | ollama | the endpoint every model call goes to |
+| LLM_ACTIVE | ollama-host | the endpoint every model call goes to; the seed marks only the this-machine entry active |
+| NETWORK_MODEL | llama3:latest,qwen3:0.6b | the model a /api/network turn asks for, first one the host serves wins |
 | ES_URL, ES_URL_2 | http://localhost:9200 | the clusters; ES_ACTIVE picks one |
 | ES_USERNAME, ES_PASSWORD | empty | basic auth for a secured cluster |
 | ES_INDEX_PREFIX | knowledge_core_ | the prefix every core index is named with |
@@ -214,6 +215,7 @@ The full list, with a comment each, is .env.example.
 | scripts/test.sh | the same calls as plain curl, every response printed in full | base URL, core name; TEST_QUERY, TEST_TIMEOUT |
 | scripts/test-pipelines.sh | the sample pipelines only: no ingest, no personas, no fixtures | base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/import-personas.sh | imports a persona export and prints the registry | the file, then the base URL |
+| scripts/seed-network.sh | the example use cases of /api/network, one turn each, then the trail read back | base URL; SEED_NETWORK_TIMEOUT, SEED_ONLY |
 | scripts/import-samples.sh | loads the documents, the quotes and the persona export | base URL, source index name |
 | scripts/import-wikipedia.sh | posts every file of sample-data/wikipedia into one index | base URL, index name; WIKI_DIR |
 | scripts/tactical | the API from the shell, one command per task | --base, --key, --json; TACTICAL_BASE, TACTICAL_KEY |
@@ -232,12 +234,28 @@ Each one is self-contained: any of them runs on its own against a service that i
     scripts/verify.sh http://host:8080 mycore
     VERIFY_QUERY="microplastics in marine food webs" scripts/verify.sh
     VERIFY_TIMEOUT=300 scripts/verify.sh               # per-request limit, 180s by default
+    VERIFY_NETWORK_TIMEOUT=1800 scripts/verify.sh      # the bound on one network turn, 900s by default
 
 Every check prints PASS or FAIL with its HTTP status, the time it took and a one-line digest of the
 answer; each section closes with its own tally and the run ends with a table of the sections, the
 total time, the request count and the slowest call. It stops at once when the service does not
 answer, and its exit code is the number of failures. scripts/test.sh runs the same calls as plain
 curl, one response per step, for reading a single step on its own or piping it into jq.
+
+## Seed the network
+
+    scripts/seed-network.sh                            # http://localhost:8080
+    scripts/seed-network.sh http://host:8080
+    SEED_NETWORK_TIMEOUT=1800 scripts/seed-network.sh  # the bound on one turn, 900s by default
+    SEED_ONLY=projects scripts/seed-network.sh         # one example, by name
+
+One turn per example use case of POST /api/network/chat: a plain question, a question the cores
+answer so a persona cites a document, a tool bound to a single subtask, the same question pinned to
+one host, a win-win request that writes three manifests of twenty actions, the same request with its
+categories and goals sent as fields, and a follow-up on the conversation the first turn opened. Each
+turn is reported on its own with the fields it was meant to demonstrate, and the run ends by reading
+the trail back from /api/network/log, the state of that conversation and the stored projects - so
+the network indices, and the dashboard panel that lists them, have something to show.
 
 ## API
 
@@ -248,7 +266,7 @@ same reference in the project.
 | Area | Paths |
 | --- | --- |
 | Installation | GET /api/health, /api/models, /api/help, /api/telemetry, WS /ws/telemetry, GET /chat |
-| LLM endpoints | GET,POST /api/llm/endpoints, POST /api/llm/endpoints/{id}/activate, DELETE /api/llm/endpoints/{id}, POST /api/llm/route, POST /api/llm/embeddings/benchmark, GET /api/llm/usage |
+| LLM endpoints | GET,POST /api/llm/endpoints, POST /api/llm/endpoints/{id}/activate, DELETE /api/llm/endpoints/{id}, POST /api/llm/speed-test, POST /api/llm/route, POST /api/llm/embeddings/benchmark, GET /api/llm/usage |
 | Keys | GET,POST /api/keys, DELETE /api/keys/{id} |
 | Personas | GET,POST /api/personas, GET,DELETE /api/personas/{id}, POST /api/personas/import, POST /api/personas/route |
 | Chat | POST /api/chat, POST /api/chat/stream |
@@ -310,6 +328,10 @@ same reference in the project.
     curl -s -X POST $B/api/ingest/jobs -H "Content-Type: application/json" \
       -d '{"queries":["microplastics"],"coreName":"verify"}'
 
+    # rank the Ollama hosts on one probe each, or only the subset the ids name
+    curl -s -X POST $B/api/llm/speed-test -H "Content-Type: application/json" \
+      -d '{"ids":["ollama-host","ollama-docker"],"runs":1}'
+
     # route one prompt to the fastest working host, and time every embedding model
     curl -s -X POST $B/api/llm/route -H "Content-Type: application/json" \
       -d '{"prompt":"Answer with the single word: ready","refresh":true}'
@@ -318,6 +340,11 @@ same reference in the project.
     # the persona network: a plan, the persona calls behind it, one merged answer
     curl -s -X POST $B/api/network/chat -H "Content-Type: application/json" \
       -d '{"prompt":"Design a monitoring plan for microplastics in a marine protected area."}'
+
+    # the same endpoint's example use cases, seeded one turn each: a plain question, a cited
+    # document, a bound tool, a pinned host, a manifest request and a follow-up on its conversation
+    scripts/seed-network.sh
+    SEED_ONLY=projects scripts/seed-network.sh
 
     # one pipeline, and every seeded one in turn
     curl -s -X POST $B/api/pipeline/hybrid-cited-answer/run -H "Content-Type: application/json" \

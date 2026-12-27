@@ -160,10 +160,16 @@ public class TokenUsage {
         Map<String, Object> byKey = new LinkedHashMap<>();
         byKey.put("terms", Map.of("field", "key.keyword", "size", 50));
         byKey.put("aggs", sums);
+        // the drilldown: what chats, network turns, embeddings and pings each cost, so the usage
+        // panel can be read per kind of call instead of one lump sum
+        Map<String, Object> byOperation = new LinkedHashMap<>();
+        byOperation.put("terms", Map.of("field", "operation.keyword", "size", 20));
+        byOperation.put("aggs", sums);
         Map<String, Object> aggs = new LinkedHashMap<>();
         aggs.put("totals", Map.of("filter", Map.of("match_all", Map.of()), "aggs", totals));
         aggs.put("by_model", byModel);
         aggs.put("by_key", byKey);
+        aggs.put("by_operation", byOperation);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("size", size);
@@ -181,6 +187,7 @@ public class TokenUsage {
             out.put("total_tokens", 0);
             out.put("models", List.of());
             out.put("keys", List.of());
+            out.put("operations", List.of());
             out.put("recent", List.of());
             return out;
         }
@@ -212,6 +219,17 @@ public class TokenUsage {
             keyRows.add(row);
         }
         out.put("keys", keyRows);
+        List<Map<String, Object>> operations = new ArrayList<>();
+        for (JsonNode bucket : json.path("aggregations").path("by_operation").path("buckets")) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("operation", bucket.path("key").asText(""));
+            row.put("calls", bucket.path("doc_count").asLong(0));
+            row.put("prompt_tokens", number(bucket.path("prompt_tokens").path("value")));
+            row.put("completion_tokens", number(bucket.path("completion_tokens").path("value")));
+            row.put("total_tokens", number(bucket.path("total_tokens").path("value")));
+            operations.add(row);
+        }
+        out.put("operations", operations);
         List<Map<String, Object>> recent = new ArrayList<>();
         for (JsonNode hit : json.path("hits").path("hits")) {
             recent.add(mapper.convertValue(hit.path("_source"), Map.class));

@@ -92,7 +92,7 @@ public class PersonaNetwork {
                          String summary, String model, int chunks, int contextChars, int budgetChars, long tookMs,
                          List<String> personas, List<Subtask> plan, List<Handoff> handoffs, List<Segment> segments,
                          String promptKey, NetworkHistory.Previous previous,
-                         List<Map<String, Object>> projects, List<ToolUse> tools) {
+                         List<Map<String, Object>> projects, List<ToolUse> tools, String endpoint) {
     }
 
     private final OllamaClient ollama;
@@ -107,6 +107,8 @@ public class PersonaNetwork {
     private final ProjectManifests projects;
     private final ToolRegistry registry;
     private final SearchService search;
+    private final LlmEndpoints endpoints;
+    private final LlmRouter router;
     private final int budgetChars;
     private final int chunkChars;
     private final int maxPersonas;
@@ -117,6 +119,7 @@ public class PersonaNetwork {
     private final int passChars;
     private final int maxPasses;
     private final int complexWords;
+    private final List<String> modelPrefs;
 
     /**
      * Wires the model client, the registry and its index, the telemetry feed and the store, with the
@@ -124,13 +127,14 @@ public class PersonaNetwork {
      * chunk-chars the size a request is cut into, max-personas how many voices one plan may use,
      * max-subtasks how many steps it may take and handoff-chars how long one handoff may be. The
      * project manifests are asked for only when the request asks for them, and the tool registry is
-     * what a step of the plan may run when the request binds one to it.
+     * what a step of the plan may run when the request binds one to it. The endpoint index and the
+     * router decide which host the turn runs on.
      */
     public PersonaNetwork(OllamaClient ollama, PersonaService personas, PersonaIndexer index,
                           TelemetryFeed telemetry, EsClient es, ObjectMapper mapper,
                           PersonaEvolution evolution, NetworkHistory history, NetworkLog networkLog,
                           ProjectManifests projects, ToolRegistry registry, SearchService search,
-                          Environment env) {
+                          LlmEndpoints endpoints, LlmRouter router, Environment env) {
         this.ollama = ollama;
         this.personas = personas;
         this.index = index;
@@ -143,6 +147,8 @@ public class PersonaNetwork {
         this.projects = projects;
         this.registry = registry;
         this.search = search;
+        this.endpoints = endpoints;
+        this.router = router;
         this.budgetChars = Math.max(1200,
                 env.getProperty("tactical.network.budget-chars", Integer.class, 6000));
         this.chunkChars = Math.max(600,
@@ -164,6 +170,142 @@ public class PersonaNetwork {
         this.maxPasses = Math.max(0, env.getProperty("tactical.network.max-passes", Integer.class, 1));
         this.complexWords = Math.max(1,
                 env.getProperty("tactical.network.complex-words", Integer.class, 10));
+        // the model a network turn asks for, in the order it prefers them: the first one the host
+        // serves is used, so a small model answers when the first choice is not pulled
+        this.modelPrefs = parseModels(
+                env.getProperty("tactical.network.model", "llama3:latest,qwen3:0.6b"));
+    }
+
+    /** A comma separated model list from the configuration, in the order it was written. */
+    private static List<String> parseModels(String value) {
+        List<String> out = new ArrayList<>();
+        if (value == null) {
+            return out;
+        }
+        for (String part : value.split(",")) {
+            if (part != null && !part.isBlank()) {
+                out.add(part.trim());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The host a turn runs on: the id the caller named, or the fastest host the speed test found, so
+     * a network turn never runs on a slow host just because it is the active one. The configured
+     * active host is the last resort, for an index that holds no ranked host at all.
+     */
+    private LlmEndpoints.LlmEndpoint host(String requested) {
+        String wanted = str(requested);
+        if (!wanted.isBlank()) {
+            LlmEndpoints.LlmEndpoint named = endpoints.byId(wanted);
+            if (named == null) {
+                throw new ApiException(404, "No LLM endpoint '" + wanted + "'");
+            }
+            return named;
+        }
+        LlmEndpoints.LlmEndpoint fastest = endpoints.byId(router.fastest());
+        return fastest == null ? endpoints.active() : fastest;
+    }
+
+    /**
+     * The chat model a host answers with when the request names none: the first of
+     * tactical.network.model the host serves - llama3:latest, then qwen3:0.6b by default - then its
+     * configured model while the host serves it, otherwise the first chat model the host lists, since
+     * an Ollama installed on this machine carries its own models. A host that cannot be listed keeps
+     * the first preferred model, or its configured one when none was named.
+     */
+    private String servedModel(LlmEndpoints.LlmEndpoint host) {
+        String configured = host.chatModel();
+        try {
+            List<String> served = ollama.listModels(host);
+            for (String wanted : modelPrefs) {
+                for (String id : served) {
+                    if (id != null && id.equalsIgnoreCase(wanted)) {
+                        return wanted;
+                    }
+                }
+            }
+            for (String id : served) {
+                if (id != null && id.equalsIgnoreCase(configured)) {
+                    return configured;
+                }
+            }
+            for (String id : served) {
+                if (id != null && !id.isBlank() && !id.toLowerCase(Locale.ROOT).contains("embed")) {
+                    return id.trim();
+                }
+            }
+        } catch (RuntimeException error) {
+            // a host that cannot list its models is asked for the first model the network prefers
+        }
+        return modelPrefs.isEmpty() ? configured : modelPrefs.get(0);
+    }
+
+    /**
+     * One model call of a turn: the host the turn chose, then every other host of the index - the
+     * ranking's order first - so a host that times out or is unreachable is passed over instead of
+     * failing the whole turn. A host that fails is dropped from the ranking until the next speed
+     * test, so the calls after it skip it instead of paying the same timeout again, and a fallback
+     * host is asked for a model it actually serves.
+     */
+    private String chat(List<Map<String, String>> messages, LlmEndpoints.LlmEndpoint host,
+                        String model, boolean json) {
+        RuntimeException last = null;
+        boolean first = true;
+        for (LlmEndpoints.LlmEndpoint candidate : candidates(host)) {
+            String use = first || model == null || model.isBlank() ? model : servedModel(candidate);
+            if (use == null || use.isBlank()) {
+                use = servedModel(candidate);
+            }
+            first = false;
+            try {
+                // its own operation in the usage log, so a network turn reads apart from a chat
+                return ollama.network(messages, candidate, use, json);
+            } catch (RuntimeException failure) {
+                if (!hostFailure(failure)) {
+                    throw failure;
+                }
+                last = failure;
+                // dropped until the next test, so the rest of this turn never waits on it again
+                router.forget(candidate.id());
+                log.warn("Network call moved off {}: {}", candidate.id(), failure.getMessage());
+            }
+        }
+        throw last == null ? new ApiException(502, "No model host answered") : last;
+    }
+
+    /**
+     * The hosts one call may use: the host the turn chose while the ranking still holds it, then
+     * every host the speed test ranked, then the rest of the index. A host that already failed this
+     * turn has been dropped from the ranking, so it is not tried first again.
+     */
+    private List<LlmEndpoints.LlmEndpoint> candidates(LlmEndpoints.LlmEndpoint host) {
+        List<String> order = router.ranked();
+        List<LlmEndpoints.LlmEndpoint> out = new ArrayList<>();
+        if (host != null && (order.isEmpty() || order.contains(host.id()))) {
+            out.add(host);
+        }
+        for (String id : order) {
+            LlmEndpoints.LlmEndpoint candidate = endpoints.byId(id);
+            if (candidate != null && !out.contains(candidate)) {
+                out.add(candidate);
+            }
+        }
+        for (LlmEndpoints.LlmEndpoint candidate : endpoints.all()) {
+            if (!out.contains(candidate)) {
+                out.add(candidate);
+            }
+        }
+        return out;
+    }
+
+    /** Whether a failed call was the host's fault, so another host is worth trying. */
+    private static boolean hostFailure(RuntimeException failure) {
+        if (!(failure instanceof ApiException api)) {
+            return true;
+        }
+        return api.getStatus() >= 500;
     }
 
     /**
@@ -171,11 +313,13 @@ public class PersonaNetwork {
      * user turn is the request; null is returned when that turn is not the user's, exactly as the
      * single-voice chat answers nothing in that case. budget and chunkSize override the configured
      * bounds for this call only, categories and goals frame a request that is answered with project
-     * manifests, and tools binds a custom tool to one subtask of the plan.
+     * manifests, and tools binds a custom tool to one subtask of the plan. endpoint pins the whole
+     * turn to one host of the index; without it the turn runs on the fastest host the speed test
+     * found, and every phase of it - the plan, each step, the merge and the summaries - uses that one.
      */
     public Result answer(String conversationId, List<Map<String, Object>> thread, String explicit,
                          String model, Integer budget, Integer chunkSize, List<String> categories,
-                         List<String> goals, List<ToolUse> tools) {
+                         List<String> goals, List<ToolUse> tools, String endpoint) {
         long started = System.currentTimeMillis();
         String prompt = lastUser(thread);
         if (prompt == null) {
@@ -183,7 +327,9 @@ public class PersonaNetwork {
         }
         String conversation = conversationId == null || conversationId.isBlank()
                 ? "net_" + UUID.randomUUID().toString().replace("-", "") : conversationId;
-        String chosenModel = model == null || model.isBlank() ? ollama.chatModel() : model;
+        // the whole turn runs on one host: the one the caller named, or the fastest of the index
+        LlmEndpoints.LlmEndpoint host = host(endpoint);
+        String chosenModel = model == null || model.isBlank() ? servedModel(host) : model;
         int room = budget == null || budget <= 0 ? budgetChars : budget;
         int size = chunkSize == null || chunkSize <= 0 ? chunkChars : chunkSize;
         String promptKey = NetworkHistory.key(prompt);
@@ -206,7 +352,8 @@ public class PersonaNetwork {
             networkLog.write(turnId, conversation, "chunk", "", chunks.get(i),
                     Map.of("n", i + 1, "of", chunks.size()));
             parts.add(chunks.size() == 1 ? chunks.get(i)
-                    : summarise(chunks.get(i), chosenModel, "section " + (i + 1) + " of " + chunks.size()));
+                    : summarise(chunks.get(i), host, chosenModel,
+                            "section " + (i + 1) + " of " + chunks.size()));
         }
         String request = String.join("\n\n", parts);
         networkLog.write(turnId, conversation, "assembled", "", request,
@@ -232,7 +379,7 @@ public class PersonaNetwork {
         segments.add(new Segment("selection", millis(mark), shortlist.size()));
 
         mark = System.nanoTime();
-        Planned drafted = plan(request, summary, voices, chosenModel);
+        Planned drafted = plan(request, summary, voices, host, chosenModel);
         List<Subtask> plan = drafted.plan();
         segments.add(new Segment("plan", millis(mark), plan.size()));
 
@@ -300,7 +447,7 @@ public class PersonaNetwork {
             }
             boolean parallel = wave.size() > 1
                     && wave.stream().anyMatch(task -> "parallel".equals(task.mode()));
-            List<Timed> answers = run(contexts, chosenModel, parallel);
+            List<Timed> answers = run(contexts, host, chosenModel, parallel);
             for (int i = 0; i < wave.size(); i++) {
                 Subtask task = wave.get(i);
                 // the step keeps its id while the voice behind it may change, so the queue is drained
@@ -325,7 +472,7 @@ public class PersonaNetwork {
                                     + pass.why() + ". Their answer was:\n" + clip(produced, 1200)
                                     + "\nAnswer the step yourself, with what they left out."));
                     long passMark = System.nanoTime();
-                    Timed retried = run(List.of(again), chosenModel, false).get(0);
+                    Timed retried = run(List.of(again), host, chosenModel, false).get(0);
                     segments.add(new Segment("pass " + pass.from() + " to " + pass.to(),
                             millis(passMark), retried.answer().length()));
                     split = parsed(retried.answer());
@@ -366,7 +513,7 @@ public class PersonaNetwork {
         mark = System.nanoTime();
         // the documents the steps cited are read once here, so no persona had to repeat them
         String evidence = references(cited);
-        String answer = synthesise(request, summary, handoffs, evidence, chosenModel, room, moderator);
+        String answer = synthesise(request, summary, handoffs, evidence, host, chosenModel, room, moderator);
         networkLog.write(turnId, conversation, "synthesis", moderator == null ? "" : moderator.id(), answer,
                 Map.of("handoffs", handoffs.size(), "chars", answer.length(),
                         "refs", cited.values().stream().flatMap(List::stream).distinct().toList()));
@@ -399,7 +546,7 @@ public class PersonaNetwork {
         String folded = summarise(summary.isBlank()
                         ? prompt + "\n\n" + answer
                         : summary + "\n\nUser: " + prompt + "\n\nNetwork: " + answer,
-                chosenModel, "the running summary of the conversation");
+                host, chosenModel, "the running summary of the conversation");
         segments.add(new Segment("summary", millis(mark), folded.length()));
 
         mark = System.nanoTime();
@@ -427,7 +574,7 @@ public class PersonaNetwork {
                 "a network of " + used.size() + " personas over " + plan.size() + " subtasks",
                 folded, chosenModel, chunks.size(), contextChars, room, tookMs, new ArrayList<>(used), plan,
                 new ArrayList<>(handoffs.values()), segments, promptKey, previous, manifests,
-                new ArrayList<>(assigned.values()));
+                new ArrayList<>(assigned.values()), host.id());
         // the turn closes with the answer the caller got, and where the time went
         Map<String, Object> closing = new LinkedHashMap<>();
         closing.put("tookMs", tookMs);
@@ -502,6 +649,7 @@ public class PersonaNetwork {
         out.put("persona_name", result.personaName());
         out.put("reason", result.reason());
         out.put("model", result.model());
+        out.put("endpoint", result.endpoint());
         out.put("personas", result.personas());
         out.put("chunks", result.chunks());
         out.put("contextChars", result.contextChars());
@@ -571,7 +719,8 @@ public class PersonaNetwork {
      * the tools a step may run. A model that answers prose instead of JSON still produces a plan - one
      * subtask in the nearest persona - so a turn is never lost to an unreadable answer.
      */
-    private Planned plan(String request, String summary, List<Persona> shortlist, String model) {
+    private Planned plan(String request, String summary, List<Persona> shortlist,
+                         LlmEndpoints.LlmEndpoint host, String model) {
         StringBuilder user = new StringBuilder();
         user.append("The request the network must answer:\n").append(clip(request, budgetChars / 2)).append("\n\n");
         if (!summary.isBlank()) {
@@ -603,7 +752,7 @@ public class PersonaNetwork {
                         + "smallest set of subtasks that answers it, and you never invent a persona."));
         messages.add(Map.of("role", "user", "content", user.toString()));
 
-        JsonNode parsed = readJson(ollama.chat(messages, model, true));
+        JsonNode parsed = readJson(chat(messages, host, model, true));
         List<Subtask> out = new ArrayList<>();
         Map<String, ToolUse> tools = new LinkedHashMap<>();
         if (parsed != null) {
@@ -715,7 +864,8 @@ public class PersonaNetwork {
      * voice of the moderator the genetic layer chose when it chose one.
      */
     private String synthesise(String request, String summary, Map<String, Handoff> handoffs,
-                              String evidence, String model, int room, Persona moderator) {
+                              String evidence, LlmEndpoints.LlmEndpoint host, String model, int room,
+                              Persona moderator) {
         StringBuilder user = new StringBuilder();
         user.append("The request:\n").append(clip(request, room / 2)).append("\n\n");
         if (!summary.isBlank()) {
@@ -744,11 +894,11 @@ public class PersonaNetwork {
         List<Map<String, String>> messages = List.of(
                 Map.of("role", "system", "content", system),
                 Map.of("role", "user", "content", user.toString()));
-        return ollama.chat(messages, model, false).trim();
+        return chat(messages, host, model, false).trim();
     }
 
     /** One compression call: the text, or the running summary, folded into something short. */
-    private String summarise(String text, String model, String label) {
+    private String summarise(String text, LlmEndpoints.LlmEndpoint host, String model, String label) {
         if (text == null || text.isBlank()) {
             return "";
         }
@@ -758,16 +908,17 @@ public class PersonaNetwork {
                                 + "decisions and open questions. No preamble, no heading."),
                 Map.of("role", "user", "content", "Summarise " + label + " in at most "
                         + Math.max(120, handoffChars) + " characters:\n\n" + clip(text, chunkChars * 2)));
-        return ollama.chat(messages, model, false).trim();
+        return chat(messages, host, model, false).trim();
     }
 
     /** The contexts of one wave, answered together when the plan says parallel and in order otherwise. */
-    private List<Timed> run(List<List<Map<String, String>>> contexts, String model, boolean parallel) {
+    private List<Timed> run(List<List<Map<String, String>>> contexts, LlmEndpoints.LlmEndpoint host,
+                            String model, boolean parallel) {
         List<Timed> answers = new ArrayList<>();
         if (!parallel) {
             for (List<Map<String, String>> messages : contexts) {
                 long mark = System.nanoTime();
-                String answer = ollama.chat(messages, model, false);
+                String answer = chat(messages, host, model, false);
                 answers.add(new Timed(answer, millis(mark)));
             }
             return answers;
@@ -778,7 +929,7 @@ public class PersonaNetwork {
             for (List<Map<String, String>> messages : contexts) {
                 futures.add(pool.submit(() -> {
                     long mark = System.nanoTime();
-                    String answer = ollama.chat(messages, model, false);
+                    String answer = chat(messages, host, model, false);
                     return new Timed(answer, millis(mark));
                 }));
             }

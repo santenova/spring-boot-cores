@@ -9,6 +9,10 @@
 #   scripts/verify.sh                                  # http://localhost:8080, core "verify"
 #   scripts/verify.sh http://host:8080 mycore
 #   VERIFY_QUERY="microplastics in marine food webs and marine conservation" scripts/verify.sh
+#   VERIFY_NETWORK_TIMEOUT=1800 scripts/verify.sh      # the bound on one network turn, 900s by default
+#
+# The network section of this run is the same set of example turns scripts/seed-network.sh runs on
+# its own, so a slow or failing turn can be read there without the rest of the run.
 #
 # Every check prints PASS or FAIL with its HTTP status, the time the request took and a one-line
 # digest of the answer it got back; a failure echoes the cluster's own error message underneath.
@@ -22,6 +26,10 @@ BASE="${BASE%/}"
 CORE="${2:-verify}"
 QUERY="${VERIFY_QUERY:-microplastics in marine food webs and marine conservation}"
 TIMEOUT="${VERIFY_TIMEOUT:-180}"
+# A network turn is a whole conversation: the planner, a persona per subtask and a merge, and a
+# manifest request writes a document per project. It gets its own, longer bound so the slowest
+# turn of the run is measured instead of cut off.
+NETWORK_TIMEOUT="${VERIFY_NETWORK_TIMEOUT:-900}"
 CORE_INDEX="knowledge_core_$CORE"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -140,6 +148,13 @@ post() { # post <label> <path> <json>
   check "$1" "$code" "$2"
 }
 
+post_network() { # post_network <label> <path> <json> - a network turn, bounded by NETWORK_TIMEOUT
+  local code
+  code=$(command curl -sS --max-time "$NETWORK_TIMEOUT" "${AUTH[@]}" -o "$TMP/$1.out" -w '%{http_code} %{time_total}' \
+    -X POST "$BASE$2" -H 'Content-Type: application/json' -d "$3")
+  check "$1" "$code" "$2"
+}
+
 post_file() { # post_file <label> <path> <file>
   local code
   code=$(curl -sS -o "$TMP/$1.out" -w '%{http_code}' -X POST "$BASE$2" \
@@ -223,9 +238,12 @@ get models /api/models
 get llm-endpoints /api/llm/endpoints
 expect llm-ollama "$TMP/llm-endpoints.out" '"id":"ollama"' "the local ollama host is in the endpoint index"
 expect llm-openai "$TMP/llm-endpoints.out" '"id":"openai"' "the openai host is in the endpoint index"
-expect llm-active "$TMP/llm-endpoints.out" '"active":"ollama"' "ollama is the active endpoint"
+expect llm-active "$TMP/llm-endpoints.out" '"active":"ollama-host"' "the this-machine entry is the active endpoint"
+# the seed ships exactly one active host: the entry a container reaches, every other host inactive
+expect llm-local-seeded "$TMP/llm-endpoints.out" '"id":"ollama-local"' "the loopback endpoint is in the index, inactive"
+expect llm-host "$TMP/llm-endpoints.out" 'host.docker.internal' "the this-machine Ollama host is in the index, reached at host.docker.internal"
 post llm-define /api/llm/endpoints '{"id":"local-test","label":"Local test","baseUrl":"http://localhost:11434/v1","chatModel":"llama3:latest","embeddingModel":"nomic-embed-text"}'
-post llm-activate /api/llm/endpoints/ollama/activate '{}'
+post llm-activate /api/llm/endpoints/ollama-host/activate '{}'
 del llm-delete /api/llm/endpoints/local-test
 # every embedding model of the index timed on one probe: the fastest is reported first
 post llm-embed-benchmark /api/llm/embeddings/benchmark '{"runs":1}'
@@ -236,6 +254,13 @@ expect llm-route-host "$TMP/llm-route.out" '"endpoint":"' "the answer names the 
 expect llm-route-ms "$TMP/llm-route.out" '"ms":' "the call was timed"
 expect llm-route-ranking "$TMP/llm-route.out" '"ranking":[' "the ranking the route used comes back with it"
 expect llm-route-fallback "$TMP/llm-route.out" '"fallback":' "the answer says whether a fallback host answered it"
+# the speed test on a named subset: both hosts are pinged, the answer ranks them and names a fastest
+post llm-speed-test /api/llm/speed-test '{"ids":["ollama-host","ollama"],"runs":1}'
+expect llm-speed-host "$TMP/llm-speed-test.out" '"endpoint":"ollama-host"' "the subset run pinged the this-machine host"
+expect llm-speed-table "$TMP/llm-speed-test.out" '"table"' "every ping is reported as a table"
+expect llm-speed-note "$TMP/llm-speed-test.out" 'never used for the order' "the answer says the order is the probe alone"
+# the ranking is the probe alone: a chat history is reported beside each host, never scored into it
+absent llm-speed-blend "$TMP/llm-speed-test.out" '"basis":"ping+telemetry"' "no host is ranked on its chat history"
 # global telemetry: the usage records as an OpenAI list, and the socket the same records arrive on
 get telemetry /api/telemetry
 expect telemetry-object "$TMP/telemetry.out" '"object":"list"' "the telemetry records come back in the OpenAI list envelope"
@@ -247,23 +272,28 @@ expect network-log-index "$TMP/network-log.out" '"index":"knowledge_network_log"
 get projects /api/projects
 expect projects-index "$TMP/projects.out" '"index":"knowledge_projects"' "the project index is readable"
 # one win-win request answered end to end: three manifests, each with its twenty actions
-post network-projects /api/network/chat '{"prompt":"list 3 win win situations which could be created to support ocean cleanup, with a 20 point action document each"}'
+post_network network-projects /api/network/chat '{"prompt":"list 3 win win situations which could be created to support ocean cleanup, with a 20 point action document each"}'
 expect network-project-count "$TMP/network-projects.out" '"projectCount":3' "the three projects the prompt asked for came back"
 expect network-project-actions "$TMP/network-projects.out" '"actions_count":20' "every project carries the twenty actions the prompt asked for"
 expect network-project-summary "$TMP/network-projects.out" '"projects":[' "the overall summary is the answer, the manifests ride beside it"
 # the subject of the manifests is part of the request: the categories and goals sent as fields frame
 # every call, and the stored projects carry the set they were written for
-post network-categories /api/network/chat '{"prompt":"list 2 win win situations, 5 actions each","categories":["tourism","fisheries"],"goals":["cut plastic intake by half"]}'
+post_network network-categories /api/network/chat '{"prompt":"list 2 win win situations, 5 actions each","categories":["tourism","fisheries"],"goals":["cut plastic intake by half"]}'
 expect network-categories-count "$TMP/network-categories.out" '"projectCount":2' "the two projects the request named came back"
 expect network-categories-set "$TMP/network-categories.out" '"categories":["tourism","fisheries"]' "the projects carry the categories they were written for"
 expect network-categories-goals "$TMP/network-categories.out" '"goals":["cut plastic intake by half"]' "the projects carry the goals they were written for"
 # a tool bound to one subtask runs for that step only, and the answer reports the binding
-post network-tool /api/network/chat '{"prompt":"Which cores does this service hold?","tools":[{"subtask":"t1","tool":"service-health","args":{}}]}'
-expect network-tool-binding "$TMP/network-tool.out" '"tools":[' "the answer reports the tool it bound"
+post_network network-tool /api/network/chat '{"prompt":"Which cores does this service hold?","tools":[{"subtask":"t1","tool":"service-health","args":{}}]}'
+expect network-tool-binding "$TMP/network-tool.out" '"tools":' "the answer reports the tool it bound"
 expect network-tool-step "$TMP/network-tool.out" '"tool":"service-health"' "the tool is reported against its subtask"
 # a turn offers its personas the documents the cores hold, so a step can cite one instead of
 # repeating it, and the segment list shows the documents phase ran
 expect network-documents "$TMP/network-tool.out" '"name":"documents"' "the documents phase is timed in the turn"
+# the whole turn runs on the fastest host the speed test found, and the answer names it
+expect network-host "$TMP/network-tool.out" '"endpoint":"' "the answer names the host the turn ran on"
+# a turn pinned to one host by the body: every call of it is filed under that host
+post_network network-pinned /api/network/chat '{"prompt":"Which cores does this service hold?","endpoint":"ollama-host"}'
+expect network-pinned-host "$TMP/network-pinned.out" '"endpoint":"ollama-host"' "the turn ran on the host the request named"
 
 say "2  Personas - import the export, then define the Marine Biologist every call below names"
 post personas-import /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'

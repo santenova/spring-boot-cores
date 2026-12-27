@@ -29,9 +29,11 @@ GET|/api/llm/endpoints|The endpoint index: the active id and every host, with wh
 POST|/api/llm/endpoints|Define or replace one OpenAI-compatible host, id slugged from the body or the label
 POST|/api/llm/endpoints/{id}/activate|Make one endpoint the host every model call goes to
 DELETE|/api/llm/endpoints/{id}|Remove one endpoint and report the new active id
-POST|/api/llm/route|One prompt answered by the fastest working endpoint: the Ollama hosts ranked, the fastest called, a failed host passed over and every other host of the index tried as a fallback, so a host that is down cannot fail the call
+GET|/api/llm/fastest|The ranking the last speed test left, fastest first, with when it was taken and the cache window: read without pinging a host, so a dashboard can show the host a route or a network turn would use now
+POST|/api/llm/route|One prompt answered by the fastest working endpoint: the Ollama hosts ranked on one short ping each, the fastest called, a failed host passed over and every other host of the index tried as a fallback, so a host that is down cannot fail the call
+POST|/api/llm/speed-test|The hosts of the index pinged and ranked, or only the ids the body names: fastest probe first, the rank beside each host, the rows as a table and the winner as fastest, with the chat timings of the usage log reported but never used for the order
 POST|/api/llm/embeddings/benchmark|Every embedding model of the index timed on one probe, fastest first
-GET|/api/llm/usage|The calls made, the input and output tokens, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint
+GET|/api/llm/usage|The calls made, the input and output tokens, the per-model, per-key and per-operation breakdowns - chats, network turns, embeddings and pings each on their own line - the newest calls and the budget of the active endpoint
 ## API keys
 GET|/api/keys|Every key with its rate and what it has spent, and whether the service asks for one
 POST|/api/keys|Create a key: name and an optional perMinute; the secret is returned once
@@ -53,12 +55,19 @@ GET|/api/chat/conversation/{id}|One conversation, 404 in the OpenAI error envelo
 POST|/api/chat/conversation/{id}|Append the turns the body carries and answer the last user turn through the network; network=false answers in one voice
 DELETE|/api/chat/conversation/{id}|Delete one conversation
 ## Persona network
-POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before. A prompt that asks for win-win situations answers with the projects too: as many manifests as it names (three by default), each with its requirements, its first moves, its actions and its summary, and an overall summary as the answer. categories and goals frame those manifests, sent as fields or stated in the prompt; tools binds a custom tool to one subtask, by its id, title or persona, and the tool runs for that step only. The vital list holds up to tactical.network.vital-list personas, a hundred by default, nearest to the request first. A step may cite a stored document instead of repeating it: the turn offers the nearest documents the cores hold, a persona ends its answer with a REFS line naming the ones it used, and the coordinator reads those documents itself before it merges. A step is passed on under one rule: a persona that needs an expertise it does not have, evidence it was not given, or finds the step is really several ends with a PASS line naming the voice that should take it, and a complex step whose answer comes back under tactical.network.pass-chars is passed to the next voice of the vital list on its own - at most tactical.network.max-passes times, never back to the voice that just answered
+POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before. A prompt that asks for win-win situations answers with the projects too: as many manifests as it names (three by default), each with its requirements, its first moves, its actions and its summary, and an overall summary as the answer. categories and goals frame those manifests, sent as fields or stated in the prompt; tools binds a custom tool to one subtask, by its id, title or persona, and the tool runs for that step only. The vital list holds up to tactical.network.vital-list personas, a hundred by default, nearest to the request first. A step may cite a stored document instead of repeating it: the turn offers the nearest documents the cores hold, a persona ends its answer with a REFS line naming the ones it used, and the coordinator reads those documents itself before it merges. The whole turn runs on the fastest host the speed test found, never on a slow host just because it is active; endpoint pins it to one host instead, and the answer reports the host it ran on. A step is passed on under one rule: a persona that needs an expertise it does not have, evidence it was not given, or finds the step is really several ends with a PASS line naming the voice that should take it, and a complex step whose answer comes back under tactical.network.pass-chars is passed to the next voice of the vital list on its own - at most tactical.network.max-passes times, never back to the voice that just answered
 GET|/api/network/state/{conversation}|The summary, the last plan and the last handoffs the network keeps for a conversation
 GET|/api/network/log|The trail out of knowledge_network_log: the request, each batch it was cut into, the plan with the vital list and the tools it bound, every tool run with its args and output, every persona's prompt and answer, the merge, each project, the overall summary and the answer, all under one turn id
 ## Project manifests
 GET|/api/projects|Every project manifest that was produced, newest first: title, partnership, win_win, requirements, start, the twenty actions and the summary
 GET|/api/projects/{id}|One project by its id, with the turn it came from; 404 when it is not stored
+## Idea pipeline
+POST|/api/network/ideas|The idea list of one prompt: count ideas (a hundred by default) asked for in batches, each filed in knowledge_network_ideas under a stable idea id with the run version of that prompt and the evolution generation it belongs to. A rerun of the same prompt is a new run version and the earlier ideas stay, from resumes a run that stopped early, and every batch is stored as it is written so nothing completed is lost
+POST|/api/network/ideas/search|The ideas of one run that match a query: the nearest persona routes it, its keywords are read, and the matches come back with their idea ids and are filed as a search record beside them. engine=es-cli runs the same search through the es-cli tool and falls back to the cluster when the CLI is not up
+POST|/api/network/ideas/expand|Every selected idea written out: a manifest, its requirements, an action document and a plan of steps points (a hundred by default), filed as an expansion record under its idea id. An idea that already has an expansion is skipped unless replace is true, so a large set is resumed rather than repeated
+GET|/api/network/ideas|The records of the pipeline: filter by prompt fingerprint, run version, evolution generation, record type, stage or idea id, newest first
+GET|/api/network/ideas/versions|Every run version and evolution generation of one prompt, with its parent lineage, its status and how many ideas and expansions it holds
+GET|/api/network/ideas/{id}|One idea with its lineage: the run it belongs to, every search that matched it and its expansion
 ## Genetic selection
 GET|/api/network/genomes|The genetic layer's settings and every stored genome, with its vital personas, its moderator, its division, its score and the messages, characters and tokens it produced
 ## Text
@@ -210,6 +219,20 @@ code { color: #00ffcc; word-break: break-word; }
 @keyframes flash { from { background: rgba(0,255,204,0.22); } to { background: rgba(0,0,0,0.35); } }
 .ev .toks { color: #ffd166; }
 .ev .prompt { color: rgba(205,255,245,0.65); font-size: 0.7rem; }
+#glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr)); gap: 10px; margin: 22px 0 4px; }
+.card { border: 1px solid rgba(0,255,204,0.22); border-radius: 4px; padding: 10px 12px; background: rgba(0,255,204,0.04); }
+.card .label { display: block; font-size: 0.62rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(0,255,204,0.6); }
+.card .value { display: block; margin-top: 4px; font-size: 1.05rem; letter-spacing: 1px; color: #00ffcc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .sub { display: block; margin-top: 3px; font-size: 0.68rem; line-height: 1.5; color: rgba(205,255,245,0.62); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .sub.wrap { white-space: normal; }
+.card button { margin-top: 8px; background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.66rem; letter-spacing: 2px; padding: 3px 10px; border-radius: 3px; cursor: pointer; }
+.card button:hover { background: #00ffcc; color: #001010; }
+#drill { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+#drill .chip { border: 1px solid rgba(0,255,204,0.22); border-radius: 3px; padding: 3px 8px; font-size: 0.68rem; line-height: 1.4; color: rgba(205,255,245,0.75); }
+#drill .chip b { color: #00ffcc; letter-spacing: 1px; }
+#drill .chip .toks { color: #ffd166; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #ff6b6b; box-shadow: 0 0 6px rgba(255,107,107,0.6); }
+.dot.up { background: #00ffcc; box-shadow: 0 0 6px rgba(0,255,204,0.6); }
 </style>
 """;
 
@@ -395,8 +418,137 @@ function toggleLive() {
   socket.onerror = function () { /* onclose follows, so the panel reports itself */ };
 }
 
+// The at-a-glance strip: the host every model call goes to and whether it answers, the network's
+// own trail and the conversations stored, so the page reports the service before a call is made.
+// Every card is read on load and again every twenty seconds; a card that cannot be read says so
+// instead of showing a zero that looks like an idle service.
+function dot(up) { return '<span class="dot' + (up ? ' up' : '') + '"></span>'; }
+// A glance value is painted only when its card is on the page, so one missing element can never
+// stop the cards after it from being read and the strip never stays half empty.
+function paint(id, text) {
+  var node = document.getElementById(id);
+  if (node) { node.textContent = text; }
+}
+var activeEndpoint = '';
+var autoTested = false;
+async function loadGlance() {
+  try {
+    var health = await (await fetch('/api/health')).json();
+    paint('gHealth', health.ollama && health.elasticsearch
+      ? 'both up' : health.ollama || health.elasticsearch ? 'degraded' : 'both down');
+    var healthSub = document.getElementById('gHealthSub');
+    if (healthSub) {
+      healthSub.innerHTML = dot(health.ollama) + 'OLLAMA ' + fmt(health.models) + ' models<br>'
+        + dot(health.elasticsearch) + 'ELASTIC ' + fmt(health.cores) + ' cores · '
+        + fmt(health.personas) + ' personas';
+    }
+  } catch (error) {
+    paint('gHealth', 'unreadable');
+    paint('gHealthSub', 'health could not be read');
+  }
+  try {
+    var endpoints = await (await fetch('/api/llm/endpoints')).json();
+    var active = endpoints.active || 'none';
+    activeEndpoint = active === 'none' ? '' : active;
+    var row = (endpoints.endpoints || []).filter(function (item) { return item.id === active; })[0] || {};
+    paint('gEndpoint', active);
+    paint('gEndpointSub', (row.baseUrl || '')
+      + (row.chatModel ? ' · ' + row.chatModel : '')
+      + ' · ' + fmt(endpoints.count) + ' hosts in the index');
+  } catch (error) {
+    paint('gEndpoint', 'unknown');
+    paint('gEndpointSub', 'the endpoint index could not be read');
+  }
+  try {
+    var log = await (await fetch('/api/network/log?limit=1')).json();
+    var newest = (log.events || [])[0] || {};
+    paint('gNetwork', fmt(log.total) + ' events');
+    paint('gNetworkSub', newest.kind
+      ? (newest.kind + ' · ' + (newest.conversation || '') + ' · ' + (newest.created_at || ''))
+      : 'no turn run yet - POST /api/network/chat');
+  } catch (error) {
+    paint('gNetwork', 'unknown');
+    paint('gNetworkSub', 'the network trail could not be read');
+  }
+  try {
+    var talks = await (await fetch('/api/chat/conversation?limit=100')).json();
+    var data = talks.data || [];
+    paint('gConversations', fmt(data.length) + ' stored');
+    paint('gConversationsSub', data.length
+      ? ('newest ' + (data[0].id || '') + ' · ' + (data[0].created_at || data[0].created || ''))
+      : 'no conversation yet');
+  } catch (error) {
+    paint('gConversations', 'unknown');
+    paint('gConversationsSub', 'the conversations could not be read');
+  }
+  try {
+    var rank = await (await fetch('/api/llm/fastest')).json();
+    var order = rank.ranking || [];
+    // With no test behind it the card names the host the service uses now, so it is never a dash
+    paint('gFastest', rank.fastest || activeEndpoint || 'not tested yet');
+    paint('gFastestSub', order.length
+      ? (order.join(' > ') + (rank.testedAt ? ' · ' + rank.testedAt : ''))
+      : 'no speed test yet - ranking the hosts of the index...');
+    if (!order.length && !autoTested) { autoTested = true; autoRank(); }
+  } catch (error) {
+    paint('gFastest', activeEndpoint || 'unknown');
+    paint('gFastestSub', 'ranking the hosts of the index...');
+    if (!autoTested) { autoTested = true; autoRank(); }
+  }
+  try {
+    var usage = await (await fetch('/api/llm/usage?limit=1')).json();
+    var rows = usage.operations || [];
+    var drill = document.getElementById('drill');
+    if (drill) {
+      drill.innerHTML = rows.length ? rows.map(function (row) {
+        return '<span class="chip"><b>' + esc(row.operation || 'call') + '</b> '
+          + fmt(row.calls) + ' calls <span class="toks">' + fmt(row.prompt_tokens) + ' in / '
+          + fmt(row.completion_tokens) + ' out</span></span>';
+      }).join('') : '<span class="chip">no call yet</span>';
+    }
+  } catch (error) {
+    var drillFallback = document.getElementById('drill');
+    if (drillFallback) {
+      drillFallback.innerHTML = '<span class="chip">the drilldown could not be read</span>';
+    }
+  }
+}
+// One speed test on load, so a service nobody has ranked yet still fills the card in. The ranking
+// is kept server-side, so this is one short ping per host and nothing at all after that.
+async function autoRank() {
+  try {
+    await fetch('/api/llm/speed-test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runs: 1 })
+    });
+  } catch (error) {
+    paint('gFastestSub', 'the hosts could not be pinged');
+  }
+  loadGlance();
+}
+// TEST NOW runs one speed test and repaints the ranking, so the card is never a stale guess.
+async function runSpeedTest() {
+  var button = document.getElementById('gTest');
+  button.textContent = 'TESTING...';
+  button.disabled = true;
+  try {
+    await fetch('/api/llm/speed-test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runs: 1 })
+    });
+  } finally {
+    button.textContent = 'TEST NOW';
+    button.disabled = false;
+    loadGlance();
+  }
+}
+
 paintLive();
 paintTotals();
+loadGlance();
+setInterval(loadGlance, 20000);
 loadHistory();
 toggleLive();
 </script>
@@ -424,6 +576,24 @@ toggleLive();
                 .append("Live telemetry panel under the tester puts every completed model call on top ")
                 .append("of its list as it happens, with the running token totals beside it. ")
                 .append("<a href=\"/chat\">/chat</a> is the chat page: pick a host, then talk to it.</p>")
+                .append("<section id=\"glance\">")
+                .append("<div class=\"card\"><span class=\"label\">Active endpoint</span>")
+                .append("<span class=\"value\" id=\"gEndpoint\">-</span>")
+                .append("<span class=\"sub\" id=\"gEndpointSub\">reading the endpoint index...</span></div>")
+                .append("<div class=\"card\"><span class=\"label\">Fastest endpoint</span>")
+                .append("<span class=\"value\" id=\"gFastest\">-</span>")
+                .append("<span class=\"sub wrap\" id=\"gFastestSub\">reading the last speed test...</span>")
+                .append("<button id=\"gTest\" onclick=\"runSpeedTest()\">TEST NOW</button></div>")
+                .append("<div class=\"card\"><span class=\"label\">Network</span>")
+                .append("<span class=\"value\" id=\"gNetwork\">-</span>")
+                .append("<span class=\"sub\" id=\"gNetworkSub\">reading the network trail...</span></div>")
+                .append("<div class=\"card\"><span class=\"label\">Conversations</span>")
+                .append("<span class=\"value\" id=\"gConversations\">-</span>")
+                .append("<span class=\"sub\" id=\"gConversationsSub\">reading the conversations...</span></div>")
+                .append("<div class=\"card\"><span class=\"label\">Dependencies</span>")
+                .append("<span class=\"value\" id=\"gHealth\">-</span>")
+                .append("<span class=\"sub wrap\" id=\"gHealthSub\">reading health...</span></div>")
+                .append("</section>")
                 .append("<section id=\"tester\"><h2>Try a request</h2>")
                 .append("<div class=\"line\"><select id=\"tMethod\"><option>GET</option><option>POST</option>")
                 .append("<option>PUT</option><option>DELETE</option><option>WS</option></select>")
@@ -441,6 +611,7 @@ toggleLive();
                 .append("<span id=\"lTotals\" class=\"meta\">0 calls / 0 in / 0 out tokens</span>")
                 .append("<span id=\"lBudget\" class=\"meta\">budget: none</span>")
                 .append("<button id=\"lButton\" onclick=\"toggleLive()\">CONNECT</button></div>")
+                .append("<div id=\"drill\"><span class=\"chip\">no call yet</span></div>")
                 .append("<div id=\"lList\" class=\"events\"><div id=\"lEmpty\" class=\"meta\">")
                 .append("No model call recorded yet.</div></div>")
                 .append("</section>");

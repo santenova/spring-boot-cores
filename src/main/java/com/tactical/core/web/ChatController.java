@@ -121,7 +121,7 @@ public class ChatController {
             thread.add(turn);
         }
         PersonaNetwork.Result result = network.answer(null, thread, request.persona(), model(request), null,
-                null, null, null, null);
+                null, null, null, null, null);
         if (result == null) {
             throw new ApiException(400, "The last message is not the user's, so there is nothing to answer");
         }

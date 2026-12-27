@@ -22,9 +22,13 @@ public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search
     public record Llm(String active, List<LlmEndpoint> endpoints) {
     }
 
-    /** One LLM host in that index: an id, a label, its base URL, its token and its two models. */
+    /**
+     * One LLM host in that index: an id, a label, its base URL, its token, its two models, and
+     * whether it is the active host - the entry marked active becomes the one every model call
+     * goes to, so the localhost entry ships active and every other host ships inactive.
+     */
     public record LlmEndpoint(String id, String label, String baseUrl, String apiKey, String chatModel,
-                              String embeddingModel, boolean insecure) {
+                              String embeddingModel, boolean insecure, boolean active) {
     }
 
     /** Which endpoint below is used, and the prefix every core index is named with. */

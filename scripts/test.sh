@@ -88,6 +88,7 @@ get /api/models
 get "/api/llm/usage?limit=5"
 get "/api/telemetry?limit=5"
 post /api/llm/embeddings/benchmark '{"runs":1}'
+post /api/llm/speed-test '{"ids":["ollama-host","ollama"],"runs":1}'
 
 say "2  Personas - import the export, then define the Marine Biologist every call below names"
 post /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'
