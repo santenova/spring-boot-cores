@@ -1,6 +1,7 @@
 package com.tactical.core.web;
 
 import com.tactical.core.api.ApiException;
+import com.tactical.core.service.NetworkLog;
 import com.tactical.core.service.PersonaNetwork;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -24,16 +26,20 @@ import org.springframework.web.bind.annotation.RestController;
 public class PersonaNetworkController {
 
     private final PersonaNetwork network;
+    private final NetworkLog networkLog;
 
-    /** Wires the network the two endpoints answer from. */
-    public PersonaNetworkController(PersonaNetwork network) {
+    /** Wires the network the endpoints answer from, and the trail it writes. */
+    public PersonaNetworkController(PersonaNetwork network, NetworkLog networkLog) {
         this.network = network;
+        this.networkLog = networkLog;
     }
 
     @PostMapping("/chat")
     /**
-     * One turn: prompt or messages, an optional persona, model and the two bounds. The answer comes
-     * back with the plan, every handoff and the size of the context it was built from.
+     * One turn: prompt or messages, an optional persona, model and the two bounds, the categories and
+     * goals a manifest request is written for, and the tools it binds to single subtasks. The answer
+     * comes back with the plan, the tools it ran, every handoff and the size of the context it was
+     * built from.
      */
     public Map<String, Object> chat(@RequestBody(required = false) Map<String, Object> request) {
         Map<String, Object> body = request == null ? Map.of() : request;
@@ -50,7 +56,9 @@ public class PersonaNetworkController {
         }
         PersonaNetwork.Result result = network.answer(PersonaNetwork.str(body.get("conversation")), thread,
                 PersonaNetwork.str(body.get("persona")), PersonaNetwork.str(body.get("model")),
-                number(body.get("budgetChars")), number(body.get("chunkChars")));
+                number(body.get("budgetChars")), number(body.get("chunkChars")),
+                PersonaNetwork.lists(body.get("categories")), PersonaNetwork.lists(body.get("goals")),
+                PersonaNetwork.toolUses(body.get("tools")));
         if (result == null) {
             throw new ApiException(400, "The last message is not the user's, so there is nothing to answer");
         }
@@ -61,6 +69,19 @@ public class PersonaNetworkController {
     /** The state one conversation's network keeps: its summary, the last plan and the handoffs. */
     public Map<String, Object> state(@PathVariable String conversation) {
         return network.state(conversation);
+    }
+
+    @GetMapping("/log")
+    /**
+     * The trail of the network out of knowledge_network_log: one conversation, one kind of event or
+     * one turn, newest first. Every turn is written as it runs - the request, each batch it was cut
+     * into, the plan with the vital list, each persona's prompt and answer, the merge and the answer.
+     */
+    public Map<String, Object> log(@RequestParam(required = false) String conversation,
+                                   @RequestParam(required = false) String kind,
+                                   @RequestParam(required = false) String turn,
+                                   @RequestParam(required = false) Integer limit) {
+        return networkLog.read(conversation, kind, turn, limit);
     }
 
     /** The messages a body carries, as the network reads them. */

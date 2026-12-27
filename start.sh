@@ -7,7 +7,7 @@
 # from here is the -f: this script passes it for every command, and so does anything else that wants
 # a plain compose call.
 #
-#   ./start.sh                  the development stack: gateway off, Ollama on 127.0.0.1:11434
+#   ./start.sh                  the development stack: gateway off, no Ollama port published
 #   ./start.sh --auth           the session gateway on, so every call needs a Keycloak login
 #   ./start.sh --gpu            the NVIDIA card handed to the Ollama container (Linux, WSL2)
 #   ./start.sh --lan            Ollama on 0.0.0.0:11434, for another device on the network
@@ -37,7 +37,7 @@ usage() {
   cat <<'EOF'
 start.sh - the stack with whichever overlays this session needs
 
-  ./start.sh                  the development stack: gateway off, Ollama on 127.0.0.1:11434
+  ./start.sh                  the development stack: gateway off, no Ollama port published
   ./start.sh --auth           the session gateway on: a Keycloak login on every call
   ./start.sh --gpu            the NVIDIA card handed to the Ollama container (Linux, WSL2)
   ./start.sh --lan            Ollama on 0.0.0.0:11434, for another device on the network

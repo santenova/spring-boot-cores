@@ -131,7 +131,8 @@ public class ConversationController {
             return null;
         }
         if (networkByDefault || Boolean.TRUE.equals(body.network())) {
-            PersonaNetwork.Result result = network.answer(id, messages, body.persona(), body.model(), null, null);
+            PersonaNetwork.Result result = network.answer(id, messages, body.persona(), body.model(), null,
+                    null, null, null, null);
             if (result != null) {
                 trace.putAll(PersonaNetwork.describe(result));
                 return new ConversationChat.Reply(result.persona(), result.personaName(), result.reason(),

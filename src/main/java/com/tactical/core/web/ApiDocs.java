@@ -20,7 +20,7 @@ public class ApiDocs {
 ## Installation
 GET|/api/health|Ollama and Elasticsearch reachability, the core count and the persona count
 GET|/api/models|The model ids the active host serves
-GET|/chat|The chat page: one endpoint selector, a picker over the stored conversations and a new button, every turn stored by /api/chat/conversation
+GET|/chat|The chat page: an endpoint selector, a model selector over the ids the active host serves, a voice selector, a picker over the stored conversations and a new button, every turn stored by /api/chat/conversation
 GET|/api/help|Every scripted call as JSON: the blocks, each call with its command, its verb and its path; format=text answers the curl sheet
 GET|/api/telemetry|The newest usage records as an OpenAI-style list, with the totals of the whole log
 WS|/ws/telemetry|Subscribe to the live feed: one telemetry.event per completed model call
@@ -29,7 +29,7 @@ GET|/api/llm/endpoints|The endpoint index: the active id and every host, with wh
 POST|/api/llm/endpoints|Define or replace one OpenAI-compatible host, id slugged from the body or the label
 POST|/api/llm/endpoints/{id}/activate|Make one endpoint the host every model call goes to
 DELETE|/api/llm/endpoints/{id}|Remove one endpoint and report the new active id
-POST|/api/llm/route|One prompt answered by the fastest working endpoint: the Ollama hosts ranked, the fastest called, a failed host passed over
+POST|/api/llm/route|One prompt answered by the fastest working endpoint: the Ollama hosts ranked, the fastest called, a failed host passed over and every other host of the index tried as a fallback, so a host that is down cannot fail the call
 POST|/api/llm/embeddings/benchmark|Every embedding model of the index timed on one probe, fastest first
 GET|/api/llm/usage|The calls made, the input and output tokens, the per-model and per-key breakdowns, the newest calls and the budget of the active endpoint
 ## API keys
@@ -53,8 +53,12 @@ GET|/api/chat/conversation/{id}|One conversation, 404 in the OpenAI error envelo
 POST|/api/chat/conversation/{id}|Append the turns the body carries and answer the last user turn through the network; network=false answers in one voice
 DELETE|/api/chat/conversation/{id}|Delete one conversation
 ## Persona network
-POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before
+POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before. A prompt that asks for win-win situations answers with the projects too: as many manifests as it names (three by default), each with its requirements, its first moves, its actions and its summary, and an overall summary as the answer. categories and goals frame those manifests, sent as fields or stated in the prompt; tools binds a custom tool to one subtask, by its id, title or persona, and the tool runs for that step only. The vital list holds up to tactical.network.vital-list personas, a hundred by default, nearest to the request first. A step may cite a stored document instead of repeating it: the turn offers the nearest documents the cores hold, a persona ends its answer with a REFS line naming the ones it used, and the coordinator reads those documents itself before it merges. A step is passed on under one rule: a persona that needs an expertise it does not have, evidence it was not given, or finds the step is really several ends with a PASS line naming the voice that should take it, and a complex step whose answer comes back under tactical.network.pass-chars is passed to the next voice of the vital list on its own - at most tactical.network.max-passes times, never back to the voice that just answered
 GET|/api/network/state/{conversation}|The summary, the last plan and the last handoffs the network keeps for a conversation
+GET|/api/network/log|The trail out of knowledge_network_log: the request, each batch it was cut into, the plan with the vital list and the tools it bound, every tool run with its args and output, every persona's prompt and answer, the merge, each project, the overall summary and the answer, all under one turn id
+## Project manifests
+GET|/api/projects|Every project manifest that was produced, newest first: title, partnership, win_win, requirements, start, the twenty actions and the summary
+GET|/api/projects/{id}|One project by its id, with the turn it came from; 404 when it is not stored
 ## Genetic selection
 GET|/api/network/genomes|The genetic layer's settings and every stored genome, with its vital personas, its moderator, its division, its score and the messages, characters and tokens it produced
 ## Text

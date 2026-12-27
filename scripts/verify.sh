@@ -216,6 +216,7 @@ expect home-test "$TMP/home.out" 'class="try"' "every row carries a TEST link th
 # the chat page: the endpoint selector and the conversation box, streaming from /api/chat/stream
 get chat-page /chat
 expect chat-selector "$TMP/chat-page.out" 'id="endpoint"' "the chat page carries the endpoint selector"
+expect chat-model "$TMP/chat-page.out" 'id="model"' "the chat page carries the model selector"
 expect chat-conversation "$TMP/chat-page.out" '/api/chat/conversation' "the chat page stores its turns through the conversation endpoint"
 get health /api/health
 get models /api/models
@@ -234,10 +235,35 @@ post llm-route /api/llm/route '{"prompt":"Answer with the single word: ready","r
 expect llm-route-host "$TMP/llm-route.out" '"endpoint":"' "the answer names the host it came from"
 expect llm-route-ms "$TMP/llm-route.out" '"ms":' "the call was timed"
 expect llm-route-ranking "$TMP/llm-route.out" '"ranking":[' "the ranking the route used comes back with it"
+expect llm-route-fallback "$TMP/llm-route.out" '"fallback":' "the answer says whether a fallback host answered it"
 # global telemetry: the usage records as an OpenAI list, and the socket the same records arrive on
 get telemetry /api/telemetry
 expect telemetry-object "$TMP/telemetry.out" '"object":"list"' "the telemetry records come back in the OpenAI list envelope"
 expect telemetry-socket "$TMP/telemetry.out" '/ws/telemetry' "the answer names the WebSocket subscription"
+# the persona network's own trail: every event of every turn, in one index
+get network-log /api/network/log
+expect network-log-index "$TMP/network-log.out" '"index":"knowledge_network_log"' "the network trail is readable"
+# the project manifests: a win-win request is answered with three of them, twenty actions each
+get projects /api/projects
+expect projects-index "$TMP/projects.out" '"index":"knowledge_projects"' "the project index is readable"
+# one win-win request answered end to end: three manifests, each with its twenty actions
+post network-projects /api/network/chat '{"prompt":"list 3 win win situations which could be created to support ocean cleanup, with a 20 point action document each"}'
+expect network-project-count "$TMP/network-projects.out" '"projectCount":3' "the three projects the prompt asked for came back"
+expect network-project-actions "$TMP/network-projects.out" '"actions_count":20' "every project carries the twenty actions the prompt asked for"
+expect network-project-summary "$TMP/network-projects.out" '"projects":[' "the overall summary is the answer, the manifests ride beside it"
+# the subject of the manifests is part of the request: the categories and goals sent as fields frame
+# every call, and the stored projects carry the set they were written for
+post network-categories /api/network/chat '{"prompt":"list 2 win win situations, 5 actions each","categories":["tourism","fisheries"],"goals":["cut plastic intake by half"]}'
+expect network-categories-count "$TMP/network-categories.out" '"projectCount":2' "the two projects the request named came back"
+expect network-categories-set "$TMP/network-categories.out" '"categories":["tourism","fisheries"]' "the projects carry the categories they were written for"
+expect network-categories-goals "$TMP/network-categories.out" '"goals":["cut plastic intake by half"]' "the projects carry the goals they were written for"
+# a tool bound to one subtask runs for that step only, and the answer reports the binding
+post network-tool /api/network/chat '{"prompt":"Which cores does this service hold?","tools":[{"subtask":"t1","tool":"service-health","args":{}}]}'
+expect network-tool-binding "$TMP/network-tool.out" '"tools":[' "the answer reports the tool it bound"
+expect network-tool-step "$TMP/network-tool.out" '"tool":"service-health"' "the tool is reported against its subtask"
+# a turn offers its personas the documents the cores hold, so a step can cite one instead of
+# repeating it, and the segment list shows the documents phase ran
+expect network-documents "$TMP/network-tool.out" '"name":"documents"' "the documents phase is timed in the turn"
 
 say "2  Personas - import the export, then define the Marine Biologist every call below names"
 post personas-import /api/personas/import '{"path":"classpath:sample-data/personas-export.json"}'

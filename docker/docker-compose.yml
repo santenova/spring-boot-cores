@@ -22,8 +22,9 @@
 # app checks again on its own - and docker-compose.prod.yml turns it on for a deployment, so a
 # production stack is gated whatever the development default is.
 #
-# Elasticsearch publishes 9200 and Ollama 127.0.0.1:11434, so both can be queried from this machine
-# while you work on them; docker-compose.prod.yml takes the host mappings back out.
+# Elasticsearch publishes 9200, so the cluster can be queried from this machine while you work on
+# it; docker-compose.prod.yml takes that mapping back out. Ollama publishes nothing: the stack
+# reaches it by service name, and 11434 on this machine stays free for the Ollama installed here.
 #
 # Three services sit outside that path on purpose: the schema-aware Elasticsearch CLI (es-cli), built
 # from its own repository in ./npm (docker/npm) and kept up on demand so commands are execs into it;
@@ -92,16 +93,14 @@ services:
       # loading it again each time. The container has no card of its own unless
       # docker-compose.gpu.yml hands it one, which is what the README's performance section covers.
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
-    # Published on the loopback address, which is the one application.yml and .env.example already
-    # point at: http://127.0.0.1:11434/v1 answers as soon as the container is up. The binding is
-    # 127.0.0.1, not 0.0.0.0, so only this machine reaches it - another device on the network gets
-    # connection refused. Inside the stack the app keeps calling http://ollama:11434/v1, and every
-    # outside caller still goes through nginx, where a session is required.
+    # No host port at all, on purpose: 11434 on this machine stays free for the Ollama installed
+    # here, so a containerised daemon and a local one run side by side - the stack's for the app,
+    # the local one for a curl, a client, or the ollama-host endpoint the index already carries.
+    # Inside the stack every call goes to http://ollama:11434/v1 by service name, and an outside
+    # caller goes through nginx, where a session is required.
     #
     #   docker-compose.lan.yml    opt in to 11434 on every interface, for another device
-    #   docker-compose.prod.yml   the production shape: this mapping is reset, nothing is published
-    ports:
-      - "127.0.0.1:11434:11434"
+    #   docker-compose.prod.yml   a deployment: nothing published, the lan mapping cancelled
     volumes:
       # The pulled models, so a re-create does not download them again
       - ollama:/root/.ollama

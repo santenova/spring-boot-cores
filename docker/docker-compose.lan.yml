@@ -8,9 +8,9 @@
 #
 #   docker compose -f docker/docker-compose.yml -f docker/docker-compose.lan.yml up -d
 #
-# !override replaces the loopback mapping of the main file instead of adding to it: two mappings for
-# the same container port would collide. It needs Compose 2.24 or newer, which refuses the tag rather
-# than ignoring it on an older release.
+# The main file publishes no host port for Ollama, so this is the only mapping that is ever made,
+# and it is the only reason the container collides with an Ollama installed on this machine - leave
+# it off while the local one is running.
 #
 # This is the exposure the stack otherwise avoids - while it runs, anyone who can route to the
 # machine reaches the daemon without a session, and Ollama has no authentication of its own. Keep it
@@ -20,7 +20,7 @@
 # and covers the same OpenAI-compatible surface.
 services:
   ollama:
-    ports: !override
+    ports:
       - "11434:11434"
   # Carried here as well as in the main file: the models are pulled into the shared volume, and
   # the ollama service waits for this job to finish before it starts

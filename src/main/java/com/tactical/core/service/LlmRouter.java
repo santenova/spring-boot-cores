@@ -11,9 +11,14 @@ import org.springframework.stereotype.Service;
  * Routes a prompt to the fastest working endpoint. The ranking is the speed test's own - the Ollama
  * endpoints of the index, scored on their ping and on the calls they actually answered, fastest
  * first - and it is kept for a few minutes, so a burst of prompts pays for one test rather than one
- * per call. A host that fails while answering is passed
- * over and the next fastest is tried, so the answer arrives even when the fastest host has just
- * gone down, and a host that failed is dropped from the ranking until it is tested again.
+ * per call. A host that fails while answering is passed over and the next fastest is tried, and a
+ * host that failed is dropped from the ranking until it is tested again.
+ *
+ * <p>Nothing here can take the whole route down with one unreachable host: the ranked hosts are
+ * tried first, every other host of the index follows them as a fallback, and a speed test that
+ * cannot run at all leaves the ranking empty rather than failing the call - so a prompt is answered
+ * whenever any host of the index answers it, and only a total outage is refused (503 when the index
+ * is empty, 502 when every host was tried and none replied).
  */
 @Service
 public class LlmRouter {
@@ -48,9 +53,22 @@ public class LlmRouter {
         String asked = prompt.trim();
         long started = System.currentTimeMillis();
         List<String> order = order(Boolean.TRUE.equals(refresh), runs);
+        // The ranking holds the hosts that answered the test. Every other host of the index follows
+        // it as a fallback, so a host that is down is passed over - and an empty ranking, which is
+        // what a test run while every host was unreachable leaves behind, still tries them all
+        // instead of refusing the prompt outright.
+        List<String> candidates = new ArrayList<>(order);
+        for (LlmEndpoints.LlmEndpoint endpoint : endpoints.all()) {
+            if (!candidates.contains(endpoint.id())) {
+                candidates.add(endpoint.id());
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new ApiException(503, "The endpoint index holds no host to route to");
+        }
         List<Map<String, Object>> tried = new ArrayList<>();
         List<Map<String, String>> messages = List.of(Map.of("role", "user", "content", asked));
-        for (String id : order) {
+        for (String id : candidates) {
             LlmEndpoints.LlmEndpoint endpoint = find(id);
             if (endpoint == null) {
                 continue;
@@ -72,6 +90,9 @@ public class LlmRouter {
                 out.put("ms", ms);
                 out.put("tried", tried);
                 out.put("ranking", order);
+                // true when the answer came from a host the ranking did not carry: a rescue, not a
+                // host the last test measured as fastest
+                out.put("fallback", !order.contains(endpoint.id()));
                 out.put("routed", true);
                 out.put("tookMs", System.currentTimeMillis() - started);
                 return out;
@@ -92,17 +113,24 @@ public class LlmRouter {
     private synchronized List<String> order(boolean refresh, Integer runs) {
         long now = System.currentTimeMillis();
         if (refresh || ranked.isEmpty() || now - rankedAt > CACHE_MS) {
-            Map<String, Object> test = speeds.run(null, runs == null ? 1 : runs, null);
             List<String> ids = new ArrayList<>();
-            if (test.get("pings") instanceof List<?> pings) {
-                for (Object item : pings) {
-                    if (item instanceof Map<?, ?> row && Boolean.TRUE.equals(row.get("ok"))) {
-                        ids.add(String.valueOf(row.get("endpoint")));
+            try {
+                Map<String, Object> test = speeds.run(null, runs == null ? 1 : runs, null);
+                if (test.get("pings") instanceof List<?> pings) {
+                    for (Object item : pings) {
+                        if (item instanceof Map<?, ?> row && Boolean.TRUE.equals(row.get("ok"))) {
+                            ids.add(String.valueOf(row.get("endpoint")));
+                        }
                     }
                 }
+                ranked = ids;
+                rankedAt = now;
+            } catch (RuntimeException failure) {
+                // A test that cannot run at all is not a reason to refuse the prompt: the ranking
+                // stays empty, the caller's own pass over the index answers, and the next call
+                // tests again because an empty ranking is always re-tested.
+                ranked = ids;
             }
-            ranked = ids;
-            rankedAt = now;
         }
         return new ArrayList<>(ranked);
     }

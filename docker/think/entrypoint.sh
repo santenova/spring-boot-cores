@@ -29,6 +29,10 @@ fi
 
 if [ ! -f src/thinking.ts ]; then
   echo "warning: src/thinking.ts is not in the mounted project yet; think will refuse to run" >&2
+  # The one mistake the layout invites: the program dropped next to the Dockerfile
+  if [ -f thinking.ts ]; then
+    echo "warning: thinking.ts sits next to the Dockerfile; it belongs in src/ - move it to src/thinking.ts" >&2
+  fi
 fi
 
 exec "$@"

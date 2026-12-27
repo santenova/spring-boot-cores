@@ -72,6 +72,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 #new { padding: 6px 14px; font-size: 11px; }
 #conversation { max-width: 300px; }
 #persona { max-width: 240px; }
+#model { max-width: 260px; }
 #status { font-size: 12px; letter-spacing: 1px; color: rgba(0,255,204,0.65); }
 #network { accent-color: #00ffcc; width: 15px; height: 15px; margin: 0; cursor: pointer; }
 #networknote { color: rgba(214,255,250,0.55); letter-spacing: 1px; text-transform: none; }
@@ -88,6 +89,10 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
     <label for="endpoint">host</label>
     <select id="endpoint"></select>
     <span id="hostnote">loading the endpoint index ...</span>
+  </div>
+  <div class="host">
+    <label for="model">model</label>
+    <select id="model"></select>
   </div>
   <div class="host">
     <label for="persona">voice</label>
@@ -125,6 +130,8 @@ var sendButton = document.getElementById('send');
 var hostNote = document.getElementById('hostnote');
 var conversationSelect = document.getElementById('conversation');
 var personaSelect = document.getElementById('persona');
+/* the chat model of this thread: the first option leaves the host's own configured model in place */
+var modelSelect = document.getElementById('model');
 /* on: the turn is planned into subtasks and answered by several personas, off: one voice streams */
 var networkToggle = document.getElementById('network');
 /* the turns of the open thread; not named "history", which a browser already owns */
@@ -178,6 +185,41 @@ async function loadHosts() {
   }
 }
 
+/* The model picker: every id the active host serves, with the host's own model as the default */
+async function loadModels(keep) {
+  var wanted = keep || modelSelect.value;
+  try {
+    var response = await fetch('/api/models');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    var rows = await response.json();
+    modelSelect.innerHTML = '';
+    var own = document.createElement('option');
+    own.value = '';
+    own.textContent = 'host default';
+    modelSelect.appendChild(own);
+    (rows || []).forEach(function (id) {
+      var option = document.createElement('option');
+      option.value = id;
+      option.textContent = id;
+      modelSelect.appendChild(option);
+    });
+    /* a model the host still serves stays picked across a reload or a host switch */
+    if (wanted && (rows || []).indexOf(wanted) >= 0) modelSelect.value = wanted;
+  } catch (error) {
+    modelSelect.innerHTML = '';
+    var only = document.createElement('option');
+    only.value = '';
+    only.textContent = 'host default';
+    modelSelect.appendChild(only);
+  }
+}
+
+/* A stored thread keeps the model it was answered with, when the host still serves it */
+function selectModel(id) {
+  var found = Array.prototype.some.call(modelSelect.options, function (option) { return option.value === id; });
+  if (found) modelSelect.value = id;
+}
+
 /* Changing the selector makes that host the one every model call goes to */
 select.addEventListener('change', async function () {
   statusLine.textContent = 'switching to ' + select.value + ' ...';
@@ -186,6 +228,8 @@ select.addEventListener('change', async function () {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     statusLine.textContent = '';
     loadHosts();
+    /* the new host serves its own models, so the picker is filled again */
+    loadModels();
   } catch (error) {
     statusLine.textContent = 'could not switch: ' + error.message;
   }
@@ -289,8 +333,9 @@ async function openConversation(id) {
     conversationId = conversation.id || id;
     conversationSelect.value = conversationId;
     if (conversation.persona) personaSelect.value = conversation.persona;
+    if (conversation.model) selectModel(conversation.model);
     renderThread(conversation.messages || []);
-    statusLine.textContent = (conversation.persona || 'default voice') + ' / ' + (conversation.model || 'default model');
+    statusLine.textContent = (conversation.persona || 'default voice') + ' / ' + (conversation.model || modelSelect.value || 'host default');
   } catch (error) {
     statusLine.textContent = 'could not open: ' + error.message;
     conversationSelect.value = conversationId || '';
@@ -345,6 +390,8 @@ async function send() {
   try {
     var request = { messages: turns };
     if (personaSelect.value) request.persona = personaSelect.value;
+    /* the model the picker names; left empty, the host answers with the model it is configured for */
+    if (modelSelect.value) request.model = modelSelect.value;
     /* the network answers in one piece: a plan, the persona calls behind it, then the merged answer */
     if (networkToggle.checked) {
       request.network = true;
@@ -438,6 +485,7 @@ document.getElementById('new').addEventListener('click', function () {
    a service with no stored thread yet starts on a new one */
 async function boot() {
   await loadHosts();
+  await loadModels();
   await loadPersonas();
   var rows = await loadConversations();
   if (rows.length) openConversation(rows[0].id);

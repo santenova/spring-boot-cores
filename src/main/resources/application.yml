@@ -193,6 +193,14 @@ tactical:
     # answers 502.
     es-cli-url: ${TOOL_ES_CLI_URL:http://es-cli-http:8090}
 
+  projects:
+    # The defaults a win-win request gets when it names no number of its own. The request wins: "list
+    # 3 win-win situations" is three projects and "a 20 point action document" is twenty actions
+    # each, whatever these say. An action list that comes back short is completed rather than
+    # published at the wrong length.
+    count: ${PROJECTS_COUNT:3}
+    actions: ${PROJECTS_ACTIONS:20}
+
   search:
     default-top-k: 10
     max-top-k: 200

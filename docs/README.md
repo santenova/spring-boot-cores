@@ -1,6 +1,6 @@
 # tactical-core API reference
 
-Every endpoint the service answers, as Markdown: 152 calls in 19 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
+Every endpoint the service answers, as Markdown: 161 calls in 19 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
 
 - **Base URL** - `http://localhost:8080` unless a command names another host.
 - **Keys** - with `tactical.security.enabled` on, every `/api` call carries a key in `X-API-Key` or as `Authorization: Bearer`. An unknown or missing key answers 401, a key over its per-minute rate answers 429. The documentation page, the chat page, `/api/health`, `/api/help` and the telemetry socket stay open.
@@ -22,7 +22,7 @@ Every endpoint the service answers, as Markdown: 152 calls in 19 areas, one file
 | [RAG](endpoints/rag.md) | 2 | Hits are traced back to the documents they came from, and the answer cites its sources by number. |
 | [QUEUES](endpoints/queue.md) | 6 | A queue is a stored prompt and a list of strings: one model call per string, with the prompt in front of it. |
 | [CHAT & PERSONAS](endpoints/chat.md) | 16 | A persona is imported or defined once, then named in the body; the answer reports which one framed it. |
-| [PERSONA NETWORK](endpoints/network.md) | 5 | One request that no single context window can hold. |
+| [PERSONA NETWORK](endpoints/network.md) | 14 | One request that no single context window can hold. |
 | [GENETIC SELECTION](endpoints/evolve.md) | 2 | An isolated layer over the persona network: it evolves three genes - the vital personas, the moderator and the division of the request into subtasks - one generation per turn of a conversation with the same persona pool. |
 | [TEXT TRANSFORMS](endpoints/text.md) | 12 | One endpoint, four modes, and named passes inside each: grammar, consistency, formatting, clarity and bias for correction; direct and transcreation for translation; concise, expand, flow, vocabulary and SEO for... |
 | [PROMPT ENHANCEMENT](endpoints/prompt.md) | 5 | One rough prompt in, one prompt a model can act on out: the role, the context, the constraints and the format, plus what was added. |
@@ -127,9 +127,18 @@ Every endpoint the service answers, as Markdown: 152 calls in 19 areas, one file
 | POST | `/api/personas/route` | [CHAT & PERSONAS](endpoints/chat.md) |
 | POST | `/api/network/chat` | [CHAT & PERSONAS](endpoints/chat.md) |
 | POST | `/api/network/chat` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (vital list)` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (pass rules)` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (document references)` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (a tool on one subtask)` | [PERSONA NETWORK](endpoints/network.md) |
 | POST | `/api/network/chat (a long request)` | [PERSONA NETWORK](endpoints/network.md) |
 | POST | `/api/network/chat (continued)` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (win-win projects)` | [PERSONA NETWORK](endpoints/network.md) |
+| POST | `/api/network/chat (categories and goals)` | [PERSONA NETWORK](endpoints/network.md) |
+| GET | `/api/projects` | [PERSONA NETWORK](endpoints/network.md) |
+| GET | `/api/projects/{id}` | [PERSONA NETWORK](endpoints/network.md) |
 | GET | `/api/network/state/{conversation}` | [PERSONA NETWORK](endpoints/network.md) |
+| GET | `/api/network/log` | [PERSONA NETWORK](endpoints/network.md) |
 | GET | `/api/network/genomes` | [PERSONA NETWORK](endpoints/network.md) |
 | GET | `/api/network/genomes` | [GENETIC SELECTION](endpoints/evolve.md) |
 | GET | `/api/network/genomes (one pool)` | [GENETIC SELECTION](endpoints/evolve.md) |

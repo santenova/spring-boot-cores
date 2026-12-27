@@ -19,7 +19,8 @@
 #     ports: !reset []
 services:
   ollama:
-    # The development file publishes 127.0.0.1:11434; a deployment publishes nothing.
+    # Nothing is published already; the reset also cancels the lan overlay when both are named, so a
+    # deployment never answers on 11434.
     ports: !reset []
   # Carried here as well as in the main file: the models are pulled into the shared volume, and
   # the ollama service waits for this job to finish before it starts
