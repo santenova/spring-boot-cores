@@ -21,6 +21,18 @@ services:
   ollama:
     # The development file publishes 127.0.0.1:11434; a deployment publishes nothing.
     ports: !reset []
+  # Carried here as well as in the main file: the models are pulled into the shared volume, and
+  # the ollama service waits for this job to finish before it starts
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: ollama-pull
+    volumes:
+      - ollama:/root/.ollama
+    entrypoint: >
+      bash -c "ollama serve & s=$$!;
+      for t in $$(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done;
+      for i in $$(echo qwen3:0.6b qwen3:latest llama3:latest nomic-embed-text:latest); do ollama pull $$i; done;
+      kill $$s"
   es-cli-http:
     # The development file publishes 127.0.0.1:8090 so the wrapper can be tried from the host; a
     # deployment reaches it only from the app container, over the stack network.

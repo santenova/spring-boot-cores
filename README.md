@@ -170,8 +170,8 @@ stack, where the Compose service names resolve:
 
     ./start.sh --build
 
-    # ollama-pull pulls the models named in docker/docker-compose.yml once ollama is healthy
-    # (qwen3:0.6b and qwen3:latest by default); anything else is pulled the same way
+    # ollama-pull runs before ollama and fills the model volume with the ids
+    # docker/docker-compose.yml names; anything else is pulled the same way
     docker compose logs ollama-pull
     docker compose exec ollama ollama pull llama3
     docker compose exec ollama ollama pull nomic-embed-text
@@ -190,7 +190,7 @@ stack, where the Compose service names resolve:
 | app | 8080 | the jar from the Dockerfile, ES_URL and OLLAMA_BASE_URL pointed at the two services below |
 | elasticsearch | 9200 | a single node with security off, indices in the es-data volume; 9200 answers on the host |
 | ollama | 11434 | the model host, its OpenAI-compatible API at /v1, models in the ollama volume; bound to 127.0.0.1 in development |
-| ollama-pull | - | a one-shot job: pulls the models docker/docker-compose.yml names once ollama is healthy, then exits |
+| ollama-pull | - | a one-shot job that runs before ollama: pulls the models docker/docker-compose.yml names into the ollama volume, then exits |
 | nginx | 80, 443 | one HTTPS door for the whole stack: /v1 to Ollama, everything else to the service, HTTP redirected to HTTPS |
 | certs | - | a one-shot job: writes a self-signed pair into docker/nginx/certs when the folder holds none, then exits |
 | keycloak | 8081 | Keycloak in dev mode, admin console at /admin, the realm in the keycloak-data volume |
