@@ -37,16 +37,15 @@
   ],
   "dependencies": {
     "@elastic/elasticsearch": "^8.19.2",
-    "@santex/ollama-spaceship-sdk": "^1.2.3",
+    "@santex/ollama-spaceship-sdk": "^1.0.6",
     "elasticsearch": "^16.7.3",
-    "ollama": "^0.6.4",
     "vitest": "^5.1.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
+    "ollama": "^0.6.4",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "ollama": "^0.6.4"
+    "typescript": "^7.0.2"
   }
 }
