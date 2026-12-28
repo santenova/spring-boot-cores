@@ -22,10 +22,13 @@ COPY think /usr/local/bin/think
 COPY server.mjs /usr/local/bin/think-http.mjs
 RUN chmod +x /usr/local/bin/think-entrypoint.sh /usr/local/bin/think
 
-# The stack's own services, by compose name - inside a container localhost is that container. The
-# CLI's own default for the Ollama address carries no port; the stack's daemon answers on 11434.
+# The services of this stack, by compose name - inside a container localhost is that container, so
+# localhost here would mean this container and never the daemon serving the app. The Ollama address
+# is therefore this machine's daemon at host.docker.internal, which extra_hosts maps on Linux too;
+# the stack's own Ollama has no host port and stays a fallback, named explicitly when a run wants it
+# (THINK_OLLAMA_URL=http://ollama:11434, or -o on the run itself).
 ENV ES_URL=http://elasticsearch:9200 \
-    OLLAMA_URL=http://ollama:11434 \
+    OLLAMA_URL=http://host.docker.internal:11434 \
     THINK_FILE=/app/prompts.json \
     THINK_HTTP_PORT=8091 \
     THINK_TIMEOUT_MS=900000 \

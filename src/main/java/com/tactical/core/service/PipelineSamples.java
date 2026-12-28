@@ -1,5 +1,6 @@
 package com.tactical.core.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,12 +11,35 @@ import java.util.Map;
  * the model: cited answers, written briefs, next keywords, tag drill-downs, a landscape report, a
  * full-spectrum run, and more for testing that cover every shape the runner executes, from a
  * single tag count to a four step chain that benchmarks the embedding models before it ingests.
- * Every start adds the ones that are missing.
+ * Every start adds the ones that are missing. The two benchmark pipelines - embedding-benchmark and
+ * ollama-speed-test - are seeded with an hourly schedule already switched on, so the timings are
+ * refreshed without anyone defining a schedule first.
  */
 public final class PipelineSamples {
 
+    /** The interval the benchmark pipelines run on by default: one hour. */
+    private static final long HOURLY_MS = 3_600_000L;
+
+    /** The query a benchmark schedule carries; the benchmark steps themselves ignore it. */
+    private static final String BENCH_QUERY = "microplastics in marine food webs and marine conservation";
+
     /** Holder only: never instantiated. */
     private PipelineSamples() {
+    }
+
+    /**
+     * The schedule a benchmark sample is seeded with: switched on, once an hour, its first run one
+     * interval from now so seeding never fires at once. It lives on the pipeline document itself, so
+     * the timer picks it up and GET /api/pipeline reports it with the rest of the definition.
+     */
+    private static Map<String, Object> hourly() {
+        Map<String, Object> schedule = new LinkedHashMap<>();
+        schedule.put("enabled", true);
+        schedule.put("everyMs", HOURLY_MS);
+        schedule.put("query", BENCH_QUERY);
+        schedule.put("created", Instant.now().toString());
+        schedule.put("nextRun", System.currentTimeMillis() + HOURLY_MS);
+        return schedule;
     }
 
     /** Every sample, in the order the seed writes them. */
@@ -91,13 +115,15 @@ public final class PipelineSamples {
         Map<String, Object> ping = step("s1", "speedTest");
         ping.put("runs", 2);
         steps.add(ping);
-        return pipeline("ollama-speed-test", "Ollama speed test",
+        Map<String, Object> sample = pipeline("ollama-speed-test", "Ollama speed test",
                 "The Ollama endpoints of the LLM endpoint index - ollama, ollama-https, ollama-docker, "
                         + "ollama-host, ollama-ngrok - pinged on one short prompt and scored on that ping "
                         + "against the chat calls they actually answered in the usage log: the ping "
                         + "times, the real call times, the scores, the model list every host serves and "
                         + "the fastest of them, stored with the run.",
                 List.of("performance", "models", "ollama"), steps);
+        sample.put("schedule", hourly());
+        return sample;
     }
 
     /** The embedding models of every LLM endpoint timed on one probe: which one answers fastest. */
@@ -106,10 +132,12 @@ public final class PipelineSamples {
         Map<String, Object> probe = step("s1", "embedding");
         probe.put("runs", 2);
         steps.add(probe);
-        return pipeline("embedding-benchmark", "Embedding benchmark",
+        Map<String, Object> sample = pipeline("embedding-benchmark", "Embedding benchmark",
                 "Every embedding model of the LLM endpoint index embedded on one probe, each timed: "
                         + "the fastest model first, with its width in dimensions.",
                 List.of("embeddings", "performance", "models"), steps);
+        sample.put("schedule", hourly());
+        return sample;
     }
 
     /** One hybrid search, then a cited answer over the originals it found. */

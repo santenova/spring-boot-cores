@@ -92,7 +92,8 @@ public class PersonaNetwork {
                          String summary, String model, int chunks, int contextChars, int budgetChars, long tookMs,
                          List<String> personas, List<Subtask> plan, List<Handoff> handoffs, List<Segment> segments,
                          String promptKey, NetworkHistory.Previous previous,
-                         List<Map<String, Object>> projects, List<ToolUse> tools, String endpoint) {
+                         List<Map<String, Object>> projects, List<ToolUse> tools, String endpoint,
+                         Map<String, Object> version) {
     }
 
     private final OllamaClient ollama;
@@ -105,6 +106,7 @@ public class PersonaNetwork {
     private final NetworkHistory history;
     private final NetworkLog networkLog;
     private final ProjectManifests projects;
+    private final IdeaPipeline ideaPipeline;
     private final ToolRegistry registry;
     private final SearchService search;
     private final LlmEndpoints endpoints;
@@ -133,8 +135,9 @@ public class PersonaNetwork {
     public PersonaNetwork(OllamaClient ollama, PersonaService personas, PersonaIndexer index,
                           TelemetryFeed telemetry, EsClient es, ObjectMapper mapper,
                           PersonaEvolution evolution, NetworkHistory history, NetworkLog networkLog,
-                          ProjectManifests projects, ToolRegistry registry, SearchService search,
-                          LlmEndpoints endpoints, LlmRouter router, Environment env) {
+                          ProjectManifests projects, IdeaPipeline ideaPipeline, ToolRegistry registry,
+                          SearchService search, LlmEndpoints endpoints, LlmRouter router,
+                          Environment env) {
         this.ollama = ollama;
         this.personas = personas;
         this.index = index;
@@ -145,6 +148,7 @@ public class PersonaNetwork {
         this.history = history;
         this.networkLog = networkLog;
         this.projects = projects;
+        this.ideaPipeline = ideaPipeline;
         this.registry = registry;
         this.search = search;
         this.endpoints = endpoints;
@@ -542,6 +546,13 @@ public class PersonaNetwork {
             segments.add(new Segment("projects", millis(mark), manifests.size()));
         }
 
+        // the version this turn's ideas belong to: a turn that produced manifests opens a new run
+        // version of the prompt and files them in the shared index with it, while a turn that
+        // produced none reports the version its prompt already has, so every answer is versioned
+        Map<String, Object> version = manifests.isEmpty()
+                ? ideaPipeline.version(prompt)
+                : ideaPipeline.recordTurn(prompt, conversation, turnId, manifests, chosenModel);
+
         mark = System.nanoTime();
         String folded = summarise(summary.isBlank()
                         ? prompt + "\n\n" + answer
@@ -574,7 +585,7 @@ public class PersonaNetwork {
                 "a network of " + used.size() + " personas over " + plan.size() + " subtasks",
                 folded, chosenModel, chunks.size(), contextChars, room, tookMs, new ArrayList<>(used), plan,
                 new ArrayList<>(handoffs.values()), segments, promptKey, previous, manifests,
-                new ArrayList<>(assigned.values()), host.id());
+                new ArrayList<>(assigned.values()), host.id(), version);
         // the turn closes with the answer the caller got, and where the time went
         Map<String, Object> closing = new LinkedHashMap<>();
         closing.put("tookMs", tookMs);
@@ -644,6 +655,12 @@ public class PersonaNetwork {
         out.put("answer", result.answer());
         out.put("projects", result.projects() == null ? List.of() : result.projects());
         out.put("projectCount", result.projects() == null ? 0 : result.projects().size());
+        // the version of the ideas this turn belongs to, so two refinements of one prompt are told apart
+        Map<String, Object> version = result.version() == null
+                ? new LinkedHashMap<>() : result.version();
+        out.put("prompt_fingerprint", version.getOrDefault("prompt_fingerprint", ""));
+        out.put("run_version", version.getOrDefault("run_version", 0));
+        out.put("evolution_generation", version.getOrDefault("evolution_generation", 0));
         out.put("tools", toolRows(result.tools()));
         out.put("persona", result.persona());
         out.put("persona_name", result.personaName());

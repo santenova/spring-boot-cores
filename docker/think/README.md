@@ -37,7 +37,7 @@ Everything the program takes is passed through; the container fills in only what
 
 | Flag | What the container does |
 | --- | --- |
-| `-o, --ollama-url` | `http://ollama:11434`, unless the run names another |
+| `-o, --ollama-url` | `http://host.docker.internal:11434` (this machine's daemon), unless the run names another |
 | `--es-url` | `http://elasticsearch:9200`, unless the run names another |
 | `-F, --file` | `/app/prompts.json`, for a batch run that names none |
 

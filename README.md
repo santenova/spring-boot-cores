@@ -26,6 +26,7 @@ whole stack runs in Docker Compose behind nginx, with Keycloak and two tool cont
 - [Verify](#verify)
 - [API](#api)
 - [Recipes](#recipes)
+- [Tool containers over HTTP](#tool-containers-over-http)
 - [Pipelines](#pipelines)
 - [Sample data](#sample-data)
 - [Posting a file](#posting-a-file)
@@ -178,7 +179,7 @@ The full list, with a comment each, is .env.example.
 | INGEST_BATCH_SIZE | 10000 | records per bulk request on a file import |
 | S3_DEFAULT_PROFILE, S3_MAX_OBJECTS | default, 100 | the tenant a request lands on, and the ceiling per call |
 | TOOL_BASE_URL, TOOL_ES_CLI_URL | http://localhost:8080, http://es-cli-http:8090 | what the seeded tools call |
-| THINK_OLLAMA_URL, THINK_FILE, THINK_TIMEOUT_MS | http://ollama:11434, /app/prompts.json, 900000 | the thinking CLI's own defaults |
+| THINK_OLLAMA_URL, THINK_FILE, THINK_TIMEOUT_MS | http://host.docker.internal:11434, /app/prompts.json, 900000 | the thinking CLI's own defaults; the Ollama address is this machine's daemon, and http://ollama:11434 names the stack's own |
 
 ## Project structure
 
@@ -211,7 +212,7 @@ The full list, with a comment each, is .env.example.
 
 | Script | What it does | Arguments and variables |
 | --- | --- | --- |
-| scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | base URL, core name; VERIFY_QUERY, VERIFY_TIMEOUT |
+| scripts/verify.sh | every pipeline, PASS or FAIL, exit code = the number of failures | base URL, core name; VERIFY_QUERY, VERIFY_TIMEOUT, VERIFY_CLI_TIMEOUT, VERIFY_ES_CLI_URL, VERIFY_THINK_URL |
 | scripts/test.sh | the same calls as plain curl, every response printed in full | base URL, core name; TEST_QUERY, TEST_TIMEOUT |
 | scripts/test-pipelines.sh | the sample pipelines only: no ingest, no personas, no fixtures | base URL; PIPELINE_QUERY, PIPELINE_TIMEOUT |
 | scripts/import-personas.sh | imports a persona export and prints the registry | the file, then the base URL |
@@ -235,12 +236,20 @@ Each one is self-contained: any of them runs on its own against a service that i
     VERIFY_QUERY="microplastics in marine food webs" scripts/verify.sh
     VERIFY_TIMEOUT=300 scripts/verify.sh               # per-request limit, 180s by default
     VERIFY_NETWORK_TIMEOUT=1800 scripts/verify.sh      # the bound on one network turn, 900s by default
+    VERIFY_CLI_TIMEOUT=600 scripts/verify.sh           # the bound on one tool container run, 300s
+    VERIFY_ES_CLI_URL=http://localhost:8090 VERIFY_THINK_URL=http://localhost:8091 scripts/verify.sh
 
 Every check prints PASS or FAIL with its HTTP status, the time it took and a one-line digest of the
 answer; each section closes with its own tally and the run ends with a table of the sections, the
 total time, the request count and the slowest call. It stops at once when the service does not
 answer, and its exit code is the number of failures. scripts/test.sh runs the same calls as plain
 curl, one response per step, for reading a single step on its own or piping it into jq.
+
+The last section runs the two tool containers: the schema-aware es-cli and the thinking CLI, each
+through the HTTP wrapper the tool registry calls - their health, a real run per container, and the
+flags each wrapper refuses. Inside the compose stack the wrappers answer as es-cli-http:8090 and
+think-http:8091; run from the host, name their published ports instead, and a wrapper that does not
+answer is skipped with a note rather than counted as a failure.
 
 ## Seed the network
 
@@ -351,6 +360,27 @@ same reference in the project.
       -d '{"query":"microplastics in marine food webs"}'
     scripts/test-pipelines.sh
 
+    # a pipeline on a timer - the two benchmarks are seeded with this already on - and its runs
+    curl -s -X POST $B/api/pipeline/embedding-benchmark/schedule -H "Content-Type: application/json" \
+      -d '{"everyMs":3600000,"query":"microplastics in marine food webs"}'
+    curl -s "$B/api/pipeline/embedding-benchmark/runs?limit=5"
+
+    # the idea pipeline: the list of one prompt, a search of that run, then every idea expanded
+    curl -s -X POST $B/api/network/ideas -H "Content-Type: application/json" \
+      -d '{"prompt":"win-win situations that support ocean cleanup","count":10}'
+    curl -s -X POST $B/api/network/ideas/search -H "Content-Type: application/json" \
+      -d '{"prompt":"win-win situations that support ocean cleanup","runVersion":1,"limit":5}'
+    curl -s -X POST $B/api/network/ideas/expand -H "Content-Type: application/json" \
+      -d '{"prompt":"win-win situations that support ocean cleanup","runVersion":1,"steps":100}'
+
+    # the manifests a project request wrote, and the plan the network logged for its turn
+    curl -s "$B/api/projects?limit=5"
+    curl -s "$B/api/network/log?kind=plan&limit=5"
+
+    # the newest model calls, and the ranking the last speed test left
+    curl -s "$B/api/telemetry?limit=5"
+    curl -s $B/api/llm/fastest
+
     # a core as a file, and the whole installation as one report
     curl -s "$B/api/export/cores/verify?format=ndjson&limit=100"
     curl -s $B/api/reports/overview
@@ -358,6 +388,38 @@ same reference in the project.
     # an API key, then the same call with it
     curl -s -X POST $B/api/keys -H "Content-Type: application/json" -d '{"name":"local"}'
     curl -s $B/api/health -H "X-API-Key: <the key the answer returned>"
+
+## Tool containers over HTTP
+
+Both CLI containers publish a wrapper on the loopback address, which is the same endpoint the tool
+registry calls inside the stack. es-cli-http answers the schema-aware CLI, think-http the thinking
+CLI; nginx routes to neither, and neither accepts a flag that would take a run off this stack.
+
+    # the wrapper itself: its limits, and the flags a run may use
+    curl -s http://localhost:8090/health
+    curl -s http://localhost:8091/health
+
+    # one run of the schema-aware CLI, as a command string and as an argument array
+    curl -s -X POST http://localhost:8090/run -H "Content-Type: application/json"       -d '{"command":"-i _all --list-fields"}'
+    curl -s -X POST http://localhost:8090/run -H "Content-Type: application/json"       -d '{"args":["-i","knowledge_core_verify","-n","3"]}'
+
+    # the same two shapes for the thinking CLI: --help starts no model, the prompt does
+    curl -s -X POST http://localhost:8091/run -H "Content-Type: application/json"       -d '{"args":["--help"]}'
+    curl -s -X POST http://localhost:8091/run -H "Content-Type: application/json"       -d '{"command":"--prompt \"Answer with the single word: ready\" --think"}'
+
+    # refused before anything runs: --es-url would reach another cluster, --interactive needs a person
+    curl -s -X POST http://localhost:8090/run -H "Content-Type: application/json"       -d '{"args":["-i","_all","--es-url","http://elsewhere:9200"]}'
+    curl -s -X POST http://localhost:8091/run -H "Content-Type: application/json"       -d '{"args":["--interactive"]}'
+
+    # the same two wrappers by their service names, from inside the stack
+    docker compose exec app curl -s http://es-cli-http:8090/health
+    docker compose exec app curl -s http://think-http:8091/health
+
+    # and the es-cli one through the tool registry, which is the way in when the port is closed
+    curl -s -X POST $B/api/tools/es-cli/run -H "Content-Type: application/json"       -d '{"args":{"args":"-i _all --list-fields"}}'
+
+A run answers ok, the exit code, how long it took and its output; a flag the wrapper does not offer
+answers 400 with the flags it does, before anything is started.
 
 ## Pipelines
 
@@ -403,6 +465,10 @@ output of each step available to the next. The seeded ones:
     POST /api/pipeline/{id}/run             {"query":"..."} - one result JSON, every step and its time
     POST /api/pipeline/{id}/steps           {"component":"llm.brief"} - append a component
     POST /api/pipeline/{id}/schedule        {"enabled":true,"everyMs":900000,"query":"..."}
+
+The two benchmark pipelines, embedding-benchmark and ollama-speed-test, are seeded with that
+schedule already switched on at one hour, so the embedding and endpoint timings are refreshed on
+their own; DELETE /api/pipeline/{id}/schedule switches either of them off again.
     GET  /api/pipeline/{id}/runs            the stored runs, each diffed against the one before
 
 ## Sample data

@@ -270,6 +270,113 @@ public class IdeaPipeline {
         return out;
     }
 
+    // ------------------------------------------------------- the version a network turn reports
+
+    /**
+     * The version a network turn belongs to when it produced no ideas of its own: the newest run of
+     * that prompt, so the turn reports the generation its ideas already have, or zero and zero when
+     * the prompt has none yet. Nothing is written, so a plain turn never opens a version.
+     */
+    public Map<String, Object> version(String prompt) {
+        String fingerprint = fingerprint(prompt == null ? "" : prompt);
+        int run = 0;
+        int generation = 0;
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("size", 1);
+        body.put("query", Map.of("bool", Map.of("filter", List.of(
+                Map.of("term", Map.of("record_type", "run")),
+                Map.of("term", Map.of("prompt_fingerprint", fingerprint))))));
+        body.put("sort", List.of(Map.of("run_version", Map.of("order", "desc"))));
+        try {
+            JsonNode newest = es.post("/" + INDEX + "/_search", body)
+                    .path("hits").path("hits").path(0).path("_source");
+            run = newest.path("run_version").asInt(0);
+            generation = newest.path("evolution_generation").asInt(0);
+        } catch (RuntimeException error) {
+            log.debug("The version of {} could not be read: {}", fingerprint, error.getMessage());
+        }
+        return version(fingerprint, run, generation, count(fingerprint, run, generation, "idea"), false);
+    }
+
+    /**
+     * Files what a network turn produced into the shared index under a new run version of the prompt,
+     * and answers that version so the turn can report it. Each manifest becomes an idea record of the
+     * run, carrying the project id it came from, so the manifests a turn wrote are searched and
+     * expanded by the same three stages as any other idea, and a rerun of the prompt is a new run
+     * version that leaves the one before it where it is.
+     */
+    public Map<String, Object> recordTurn(String prompt, String conversation, String turn,
+                                          List<Map<String, Object>> manifests, String model) {
+        String fingerprint = fingerprint(prompt);
+        int run = nextRun(fingerprint);
+        int generation = 0;
+        String headerId = runId(fingerprint, run, generation);
+        Map<String, Object> header = new LinkedHashMap<>();
+        header.put("record_type", "run");
+        header.put("stage", "turn");
+        header.put("run_id", headerId);
+        header.put("prompt", clip(prompt, 1000));
+        header.put("prompt_fingerprint", fingerprint);
+        header.put("run_version", run);
+        header.put("evolution_generation", generation);
+        header.put("parent_run", 0);
+        header.put("parent_generation", -1);
+        header.put("requested", manifests.size());
+        header.put("ideas_stored", manifests.size());
+        header.put("next_index", manifests.size() + 1);
+        header.put("conversation", conversation);
+        header.put("turn", turn);
+        header.put("model", model);
+        header.put("created_at", Instant.now().getEpochSecond());
+        file(headerId, header);
+
+        List<String> ids = new ArrayList<>();
+        int index = 0;
+        for (Map<String, Object> manifest : manifests) {
+            index++;
+            String id = ideaId(fingerprint, run, generation, index);
+            Map<String, Object> doc = new LinkedHashMap<>();
+            doc.put("record_type", "idea");
+            doc.put("stage", "generated");
+            doc.put("source", "network");
+            doc.put("idea_id", id);
+            doc.put("index", index);
+            doc.put("project_id", text(manifest.get("id")));
+            doc.put("title", text(manifest.get("title")));
+            doc.put("partnership", text(manifest.get("partnership")));
+            doc.put("win_win", text(manifest.get("win_win")));
+            doc.put("summary", text(manifest.get("summary")));
+            doc.put("prompt", clip(prompt, 1000));
+            doc.put("prompt_fingerprint", fingerprint);
+            doc.put("run_version", run);
+            doc.put("evolution_generation", generation);
+            doc.put("conversation", conversation);
+            doc.put("turn", turn);
+            doc.put("model", model);
+            doc.put("created_at", Instant.now().getEpochSecond());
+            file(id, doc);
+            ids.add(id);
+        }
+        networkLog.write(turn, conversation, "version", "", clip(prompt, 400),
+                Map.of("run_version", run, "evolution_generation", generation,
+                        "ideas", manifests.size()));
+        Map<String, Object> out = version(fingerprint, run, generation, manifests.size(), true);
+        out.put("ids", ids);
+        return out;
+    }
+
+    /** One version as the network reports it. */
+    private static Map<String, Object> version(String fingerprint, int run, int generation,
+                                               int ideas, boolean opened) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("prompt_fingerprint", fingerprint);
+        out.put("run_version", run);
+        out.put("evolution_generation", generation);
+        out.put("ideas", ideas);
+        out.put("opened", opened);
+        return out;
+    }
+
     // ------------------------------------------------------------------ stage 2: the search
 
     /**

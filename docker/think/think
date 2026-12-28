@@ -36,7 +36,7 @@ if [ "$has_es" -eq 0 ]; then
   set -- "$@" --es-url "${ES_URL:-http://elasticsearch:9200}"
 fi
 if [ "$has_ollama" -eq 0 ]; then
-  set -- "$@" --ollama-url "${OLLAMA_URL:-http://ollama:11434}"
+  set -- "$@" --ollama-url "${OLLAMA_URL:-http://host.docker.internal:11434}"
 fi
 
 # A batch run with no file would fall back to the built-in defaults, which are empty; the project's

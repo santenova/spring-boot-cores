@@ -55,7 +55,7 @@ GET|/api/chat/conversation/{id}|One conversation, 404 in the OpenAI error envelo
 POST|/api/chat/conversation/{id}|Append the turns the body carries and answer the last user turn through the network; network=false answers in one voice
 DELETE|/api/chat/conversation/{id}|Delete one conversation
 ## Persona network
-POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before. A prompt that asks for win-win situations answers with the projects too: as many manifests as it names (three by default), each with its requirements, its first moves, its actions and its summary, and an overall summary as the answer. categories and goals frame those manifests, sent as fields or stated in the prompt; tools binds a custom tool to one subtask, by its id, title or persona, and the tool runs for that step only. The vital list holds up to tactical.network.vital-list personas, a hundred by default, nearest to the request first. A step may cite a stored document instead of repeating it: the turn offers the nearest documents the cores hold, a persona ends its answer with a REFS line naming the ones it used, and the coordinator reads those documents itself before it merges. The whole turn runs on the fastest host the speed test found, never on a slow host just because it is active; endpoint pins it to one host instead, and the answer reports the host it ran on. A step is passed on under one rule: a persona that needs an expertise it does not have, evidence it was not given, or finds the step is really several ends with a PASS line naming the voice that should take it, and a complex step whose answer comes back under tactical.network.pass-chars is passed to the next voice of the vital list on its own - at most tactical.network.max-passes times, never back to the voice that just answered
+POST|/api/network/chat|One prompt answered by a network of personas: planned subtasks, bounded handoffs, a merged answer, the trace, the duration of every segment and how the same prompt performed if it was processed before. A prompt that asks for win-win situations answers with the projects too: as many manifests as it names (three by default), each with its requirements, its first moves, its actions and its summary, and an overall summary as the answer. categories and goals frame those manifests, sent as fields or stated in the prompt; tools binds a custom tool to one subtask, by its id, title or persona, and the tool runs for that step only. The vital list holds up to tactical.network.vital-list personas, a hundred by default, nearest to the request first. A step may cite a stored document instead of repeating it: the turn offers the nearest documents the cores hold, a persona ends its answer with a REFS line naming the ones it used, and the coordinator reads those documents itself before it merges. The whole turn runs on the fastest host the speed test found, never on a slow host just because it is active; endpoint pins it to one host instead, and the answer reports the host it ran on. A step is passed on under one rule: a persona that needs an expertise it does not have, evidence it was not given, or finds the step is really several ends with a PASS line naming the voice that should take it, and a complex step whose answer comes back under tactical.network.pass-chars is passed to the next voice of the vital list on its own - at most tactical.network.max-passes times, never back to the voice that just answered. The answer is versioned: prompt_fingerprint, run_version and evolution_generation name the generation of ideas the turn belongs to, a turn that produced manifests opens a new run version of that prompt and files them in knowledge_network_ideas under it, and a turn that produced none reports the version its prompt already has
 GET|/api/network/state/{conversation}|The summary, the last plan and the last handoffs the network keeps for a conversation
 GET|/api/network/log|The trail out of knowledge_network_log: the request, each batch it was cut into, the plan with the vital list and the tools it bound, every tool run with its args and output, every persona's prompt and answer, the merge, each project, the overall summary and the answer, all under one turn id
 ## Project manifests
@@ -66,7 +66,7 @@ POST|/api/network/ideas|The idea list of one prompt: count ideas (a hundred by d
 POST|/api/network/ideas/search|The ideas of one run that match a query: the nearest persona routes it, its keywords are read, and the matches come back with their idea ids and are filed as a search record beside them. engine=es-cli runs the same search through the es-cli tool and falls back to the cluster when the CLI is not up
 POST|/api/network/ideas/expand|Every selected idea written out: a manifest, its requirements, an action document and a plan of steps points (a hundred by default), filed as an expansion record under its idea id. An idea that already has an expansion is skipped unless replace is true, so a large set is resumed rather than repeated
 GET|/api/network/ideas|The records of the pipeline: filter by prompt fingerprint, run version, evolution generation, record type, stage or idea id, newest first
-GET|/api/network/ideas/versions|Every run version and evolution generation of one prompt, with its parent lineage, its status and how many ideas and expansions it holds
+GET|/api/network/ideas/versions|Every run version and evolution generation of one prompt, with its parent lineage, its status and how many ideas and expansions it holds - which is what the Idea family tree on this page draws
 GET|/api/network/ideas/{id}|One idea with its lineage: the run it belongs to, every search that matched it and its expansion
 ## Genetic selection
 GET|/api/network/genomes|The genetic layer's settings and every stored genome, with its vital personas, its moderator, its division, its score and the messages, characters and tokens it produced
@@ -151,9 +151,9 @@ DELETE|/api/ingest/s3/profiles/{id}|Remove one profile; the last one cannot go
 POST|/api/rag/synthesize|A cited answer over the hits a search returned
 POST|/api/rag/chat|Retrieval and synthesis in one call, optionally framed by a persona
 ## Pipelines
-GET|/api/pipeline|Every stored pipeline, newest change first
+GET|/api/pipeline|Every stored pipeline, newest change first, each with the schedule the timer runs it on - enabled, everyMs, the query and the next run due - which is what the Scheduled pipelines card on this page reads
 GET|/api/pipeline/components|The components a pipeline is built from, each with the endpoint it mirrors
-POST|/api/pipeline/seed|Write the seeded sample pipelines
+POST|/api/pipeline/seed|Write the seeded sample pipelines; the two benchmark pipelines - embedding-benchmark and ollama-speed-test - are seeded with an hourly schedule already switched on
 GET|/api/pipeline/{id}|One pipeline, the whole JSON definition
 POST|/api/pipeline|Create a pipeline; its steps are validated before they are stored
 PUT|/api/pipeline/{id}|Update a pipeline and validate the whole definition again
@@ -233,6 +233,26 @@ code { color: #00ffcc; word-break: break-word; }
 #drill .chip .toks { color: #ffd166; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #ff6b6b; box-shadow: 0 0 6px rgba(255,107,107,0.6); }
 .dot.up { background: #00ffcc; box-shadow: 0 0 6px rgba(0,255,204,0.6); }
+#ideas { margin: 24px 0 8px; border: 1px solid rgba(0,255,204,0.25); border-radius: 4px; padding: 14px; background: rgba(0,255,204,0.04); }
+#ideas .line { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+#ideas select { background: #001a1a; border: 1px solid rgba(0,255,204,0.3); color: #00ffcc; font-family: inherit; font-size: 0.78rem; padding: 5px 8px; border-radius: 3px; max-width: 460px; }
+#ideas button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.72rem; letter-spacing: 2px; padding: 4px 12px; border-radius: 3px; cursor: pointer; }
+#ideas button:hover { background: #00ffcc; color: #001010; }
+#ideas .hint { margin: 6px 0 10px; font-size: 0.7rem; line-height: 1.5; color: rgba(205,255,245,0.6); }
+#treeScroll { overflow-x: auto; overflow-y: hidden; padding: 4px 0 10px; }
+#tree { position: relative; }
+#tree svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.node { position: absolute; width: 176px; height: 62px; text-align: left; padding: 6px 9px; background: rgba(0,255,204,0.05); border: 1px solid rgba(0,255,204,0.3); border-radius: 4px; color: #cdfff5; font-family: inherit; font-size: 0.7rem; line-height: 1.35; letter-spacing: 0; cursor: pointer; }
+.node:hover { border-color: #00ffcc; box-shadow: 0 0 10px rgba(0,255,204,0.25); }
+.node.root { border-style: dashed; }
+.node.sel { border-color: #ffd166; box-shadow: 0 0 10px rgba(255,209,102,0.35); }
+.node .tag { float: right; font-size: 0.6rem; letter-spacing: 1px; color: rgba(0,255,204,0.65); }
+.node b { display: block; color: #00ffcc; font-size: 0.72rem; letter-spacing: 1px; }
+.node .sub { display: block; color: rgba(205,255,245,0.7); font-size: 0.64rem; }
+.node .stage { display: block; font-size: 0.6rem; letter-spacing: 1px; color: #ffd166; }
+.node .stage.done { color: #00ffcc; }
+#treeDetail { margin-top: 8px; font-size: 0.72rem; line-height: 1.6; color: rgba(205,255,245,0.8); min-height: 1.2em; }
+#treeDetail a { color: #00f3ff; }
 </style>
 """;
 
@@ -332,6 +352,16 @@ function esc(text) {
   return holder.innerHTML;
 }
 function fmt(number) { return Number(number || 0).toLocaleString(); }
+// A moment ahead, as the schedule card reads it: seconds, then minutes, then a clock time
+function when(ms) {
+  var value = Number(ms || 0);
+  if (!value) { return 'not scheduled'; }
+  var left = Math.round((value - Date.now()) / 1000);
+  if (left <= 0) { return 'due now'; }
+  if (left < 90) { return 'in ' + left + 's'; }
+  if (left < 5400) { return 'in ' + Math.round(left / 60) + 'm'; }
+  return new Date(value).toLocaleTimeString();
+}
 function paintLive() {
   var state = document.getElementById('lState');
   state.textContent = live ? 'LIVE' : 'OFFLINE';
@@ -470,6 +500,29 @@ async function loadGlance() {
     paint('gNetwork', 'unknown');
     paint('gNetworkSub', 'the network trail could not be read');
   }
+  // The pipelines the timer runs: GET /api/pipeline carries each pipeline's schedule, so the card
+  // names the ones that are switched on, how often they run and when the next run is due.
+  try {
+    var plan = await (await fetch('/api/pipeline')).json();
+    var scheduled = (plan.pipelines || []).filter(function (item) {
+      return item.schedule && item.schedule.enabled;
+    });
+    scheduled.sort(function (a, b) {
+      return Number(a.schedule.nextRun || 0) - Number(b.schedule.nextRun || 0);
+    });
+    paint('gSchedules', fmt(scheduled.length) + ' of ' + fmt(plan.count) + ' pipelines');
+    var lines = document.getElementById('gSchedulesSub');
+    if (lines) {
+      lines.innerHTML = scheduled.length ? scheduled.slice(0, 4).map(function (item) {
+        return '<b>' + esc(item.id) + '</b> every '
+          + fmt(Math.round(Number(item.schedule.everyMs || 0) / 60000)) + ' min - next '
+          + when(item.schedule.nextRun);
+      }).join('<br>') : 'none enabled - POST /api/pipeline/{id}/schedule';
+    }
+  } catch (error) {
+    paint('gSchedules', 'unknown');
+    paint('gSchedulesSub', 'the pipeline list could not be read');
+  }
   try {
     var talks = await (await fetch('/api/chat/conversation?limit=100')).json();
     var data = talks.data || [];
@@ -545,12 +598,198 @@ async function runSpeedTest() {
   }
 }
 
+// The idea family tree: one node per run version, placed in the column of the evolution generation
+// it belongs to, so a refinement sits in the next column and its lineage is the line back to the
+// run it came from. The prompt is picked from the runs the pipeline already stored, the counts per
+// node come from the versions call, and a cluster with no run yet says so instead of drawing an
+// empty box.
+var treeRuns = [];
+var treeFingerprint = '';
+var treeNodes = {};
+
+function treeKey(run) {
+  return String(Number(run.run_version || 0)) + ':' + String(Number(run.evolution_generation || 0));
+}
+
+// The runs of every prompt, read once for the picker; REFRESH reads them again.
+async function loadTree() {
+  try {
+    var answer = await (await fetch('/api/network/ideas?recordType=run&limit=200')).json();
+    treeRuns = answer.data || [];
+  } catch (error) {
+    paint('treeSummary', 'the idea runs could not be read');
+    return;
+  }
+  var seen = {};
+  var options = [];
+  treeRuns.forEach(function (run) {
+    var key = run.prompt_fingerprint || '';
+    if (!key || seen[key]) { return; }
+    seen[key] = true;
+    options.push({ key: key, label: String(run.prompt || key).slice(0, 70) });
+  });
+  var select = document.getElementById('treePrompt');
+  if (select) {
+    select.innerHTML = options.length ? options.map(function (item) {
+      return '<option value="' + item.key + '">' + esc(item.label) + '</option>';
+    }).join('') : '<option value="">no idea run yet</option>';
+    if (!seen[treeFingerprint]) { treeFingerprint = options.length ? options[0].key : ''; }
+    select.value = treeFingerprint;
+  }
+  if (!treeFingerprint) {
+    paint('treeSummary', 'no run yet - POST /api/network/ideas');
+    renderTree([]);
+    return;
+  }
+  drawTree(treeFingerprint);
+}
+
+// One prompt's family: its runs, with the idea and expansion counts the versions call carries.
+async function drawTree(fingerprint) {
+  treeFingerprint = fingerprint;
+  var select = document.getElementById('treePrompt');
+  if (select && select.value !== fingerprint) { select.value = fingerprint; }
+  var runs = treeRuns.filter(function (run) {
+    return (run.prompt_fingerprint || '') === fingerprint;
+  });
+  try {
+    var counts = await (await fetch('/api/network/ideas/versions?promptFingerprint='
+      + encodeURIComponent(fingerprint))).json();
+    var byKey = {};
+    (counts.versions || []).forEach(function (row) { byKey[treeKey(row)] = row; });
+    runs = runs.map(function (run) {
+      var row = byKey[treeKey(run)] || {};
+      run.ideas = Number(row.ideas || 0);
+      run.expansions = Number(row.expansions || 0);
+      return run;
+    });
+  } catch (error) {
+    // the tree still draws from the run records alone, without the idea counts
+  }
+  renderTree(runs);
+}
+
+function renderTree(runs) {
+  var tree = document.getElementById('tree');
+  if (!tree) { return; }
+  treeNodes = {};
+  if (!runs.length) {
+    tree.style.width = 'auto';
+    tree.style.height = 'auto';
+    tree.innerHTML = '<div class="meta">No run of this prompt yet.</div>';
+    paint('treeSummary', 'no run');
+    paint('treeDetail', '');
+    return;
+  }
+  var width = 176;
+  var colWidth = 226;
+  var rowHeight = 78;
+  var nodeHeight = 62;
+  var pad = 8;
+  runs.sort(function (a, b) {
+    var ga = Number(a.evolution_generation || 0);
+    var gb = Number(b.evolution_generation || 0);
+    return ga - gb || Number(a.run_version || 0) - Number(b.run_version || 0);
+  });
+  var columns = {};
+  var generations = [];
+  runs.forEach(function (run) {
+    var gen = Number(run.evolution_generation || 0);
+    if (!columns[gen]) { columns[gen] = []; generations.push(gen); }
+    columns[gen].push(run);
+  });
+  generations.sort(function (a, b) { return a - b; });
+  var place = {};
+  var deepest = 1;
+  generations.forEach(function (gen, column) {
+    columns[gen].forEach(function (run, row) {
+      place[treeKey(run)] = { x: pad + column * colWidth, y: pad + row * rowHeight };
+      deepest = Math.max(deepest, row + 1);
+    });
+  });
+  var treeWidth = pad * 2 + (generations.length - 1) * colWidth + width;
+  var treeHeight = pad * 2 + (deepest - 1) * rowHeight + nodeHeight;
+  var lines = [];
+  var nodes = [];
+  var ideas = 0;
+  var expanded = 0;
+  runs.forEach(function (run) {
+    var key = treeKey(run);
+    var at = place[key];
+    var parentRun = Number(run.parent_run || 0);
+    var parent = place[String(parentRun) + ':'
+      + String(run.parent_generation === undefined ? -1 : Number(run.parent_generation))];
+    if (parentRun > 0 && parent) {
+      var x1 = parent.x + width;
+      var y1 = parent.y + nodeHeight / 2;
+      var x2 = at.x;
+      var y2 = at.y + nodeHeight / 2;
+      // the curve bends over half the distance between the two columns, so a short gap stays smooth
+      var bend = Math.max(14, Math.round((x2 - x1) / 2));
+      lines.push('<path d="M ' + x1 + ' ' + y1 + ' C ' + (x1 + bend) + ' ' + y1 + ', '
+        + (x2 - bend) + ' ' + y2 + ', ' + x2 + ' ' + y2
+        + '" fill="none" stroke="rgba(0,255,204,0.35)" stroke-width="1.2" />');
+    }
+    ideas += Number(run.ideas || 0);
+    expanded += Number(run.expansions || 0);
+    var stage = String(run.stage || '');
+    nodes.push('<button class="node' + (parentRun > 0 ? '' : ' root') + '" data-key="' + key + '"'
+      + ' style="left:' + at.x + 'px;top:' + at.y + 'px" onclick="selectTreeNode(this)">'
+      + '<span class="tag">RUN ' + Number(run.run_version || 0) + '</span>'
+      + '<b>GEN ' + Number(run.evolution_generation || 0) + '</b>'
+      + '<span class="sub">' + Number(run.ideas || 0) + ' ideas / '
+      + Number(run.expansions || 0) + ' expanded</span>'
+      + '<span class="stage' + (stage === 'complete' ? ' done' : '') + '">'
+      + esc(stage || 'run') + '</span></button>');
+    treeNodes[key] = run;
+  });
+  tree.style.width = treeWidth + 'px';
+  tree.style.height = treeHeight + 'px';
+  tree.innerHTML = '<svg width="' + treeWidth + '" height="' + treeHeight + '">'
+    + lines.join('') + '</svg>' + nodes.join('');
+  paint('treeSummary', generations.length + ' generation' + (generations.length === 1 ? '' : 's')
+    + ' / ' + runs.length + ' run' + (runs.length === 1 ? '' : 's') + ' / '
+    + fmt(ideas) + ' ideas / ' + fmt(expanded) + ' expanded');
+  var drawn = tree.querySelectorAll('.node');
+  if (drawn.length) { selectTreeNode(drawn[drawn.length - 1]); }
+}
+
+// One node picked: it is marked, and the line under the tree names its lineage and links the ideas
+// it wrote, filtered to that run and generation.
+function selectTreeNode(node) {
+  if (!node || !node.dataset) { return; }
+  var run = treeNodes[node.dataset.key];
+  var tree = document.getElementById('tree');
+  if (!run || !tree) { return; }
+  Array.prototype.forEach.call(tree.querySelectorAll('.node'), function (item) {
+    item.classList.remove('sel');
+  });
+  node.classList.add('sel');
+  var parentRun = Number(run.parent_run || 0);
+  var lineage = parentRun > 0
+    ? ('a refinement of run ' + parentRun + ' / generation ' + Number(run.parent_generation))
+    : 'a root run';
+  var link = '/api/network/ideas?recordType=idea&limit=100&promptFingerprint='
+    + encodeURIComponent(run.prompt_fingerprint || '')
+    + '&runVersion=' + Number(run.run_version || 0)
+    + '&generation=' + Number(run.evolution_generation || 0);
+  var detail = document.getElementById('treeDetail');
+  if (detail) {
+    detail.innerHTML = '<b>Run ' + Number(run.run_version || 0) + ' / generation '
+      + Number(run.evolution_generation || 0) + '</b> - ' + esc(String(run.prompt || '').slice(0, 140))
+      + '<br>' + esc(lineage) + ' - ' + Number(run.ideas || 0) + ' ideas, '
+      + Number(run.expansions || 0) + ' expanded, stage ' + esc(String(run.stage || 'run'))
+      + ' - <a href="' + link + '" target="_blank" rel="noreferrer">open the ideas of this node</a>';
+  }
+}
+
 paintLive();
 paintTotals();
 loadGlance();
 setInterval(loadGlance, 20000);
 loadHistory();
 toggleLive();
+loadTree();
 </script>
 """;
 
@@ -574,7 +813,9 @@ toggleLive();
                 .append("and <a href=\"/api/telemetry\">/api/telemetry</a> reads the usage records the ")
                 .append("<code>ws://localhost:8080/ws/telemetry</code> socket streams live. The ")
                 .append("Live telemetry panel under the tester puts every completed model call on top ")
-                .append("of its list as it happens, with the running token totals beside it. ")
+                .append("of its list as it happens, with the running token totals beside it. The ")
+                .append("Idea family tree draws every run of a prompt as one node and its refinements as ")
+                .append("the next generation along, so how the generations relate is one look away. ")
                 .append("<a href=\"/chat\">/chat</a> is the chat page: pick a host, then talk to it.</p>")
                 .append("<section id=\"glance\">")
                 .append("<div class=\"card\"><span class=\"label\">Active endpoint</span>")
@@ -587,6 +828,9 @@ toggleLive();
                 .append("<div class=\"card\"><span class=\"label\">Network</span>")
                 .append("<span class=\"value\" id=\"gNetwork\">-</span>")
                 .append("<span class=\"sub\" id=\"gNetworkSub\">reading the network trail...</span></div>")
+                .append("<div class=\"card\"><span class=\"label\">Scheduled pipelines</span>")
+                .append("<span class=\"value\" id=\"gSchedules\">-</span>")
+                .append("<span class=\"sub wrap\" id=\"gSchedulesSub\">reading the schedules...</span></div>")
                 .append("<div class=\"card\"><span class=\"label\">Conversations</span>")
                 .append("<span class=\"value\" id=\"gConversations\">-</span>")
                 .append("<span class=\"sub\" id=\"gConversationsSub\">reading the conversations...</span></div>")
@@ -604,6 +848,20 @@ toggleLive();
                 .append("query string such as limit=5. A GET, DELETE or WS call puts them in the address ")
                 .append("as query parameters; a POST or PUT sends the object as the JSON body.</p>")
                 .append("<pre id=\"tOut\">Pick TEST on any row, edit the body, then SEND.</pre>")
+                .append("</section>")
+                .append("<section id=\"ideas\"><h2>Idea family tree</h2>")
+                .append("<div class=\"line\"><select id=\"treePrompt\" onchange=\"drawTree(this.value)\">")
+                .append("<option value=\"\">reading the idea runs...</option></select>")
+                .append("<button onclick=\"loadTree()\">REFRESH</button>")
+                .append("<span id=\"treeSummary\" class=\"meta\">reading the idea runs...</span></div>")
+                .append("<p class=\"hint\">One node per run version, placed in the column of the evolution ")
+                .append("generation it belongs to: generation 0 is a prompt's first run, and every line ")
+                .append("back to the left is the run a refinement came from. Pick a node to read its counts ")
+                .append("and open the ideas it wrote; the prompt above selects which family to draw, and ")
+                .append("<a href=\"/api/network/ideas/versions\">/api/network/ideas/versions</a> is the ")
+                .append("answer it draws from.</p>")
+                .append("<div id=\"treeScroll\"><div id=\"tree\"></div></div>")
+                .append("<div id=\"treeDetail\" class=\"meta\">Pick a node.</div>")
                 .append("</section>")
                 .append("<section id=\"live\"><h2>Live telemetry</h2>")
                 .append("<div class=\"line\"><span id=\"lState\">OFFLINE</span>")

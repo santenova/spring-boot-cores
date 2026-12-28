@@ -7,8 +7,9 @@
 //
 // Three flags are refused: --interactive, --load and --save belong to a person at a terminal, since
 // one waits for input and the other two resume and write a conversation in the cluster. --es-url and
-// --ollama-url are refused too, so a run stays pinned to the services of this stack instead of being
-// pointed at another host. Nothing is run through a shell - the arguments are handed to the CLI as
+// --ollama-url are refused too, so a run stays pinned to the addresses this container was started
+// with (OLLAMA_URL and ES_URL) instead of being pointed at another host by the caller. Nothing is
+// run through a shell - the arguments are handed to the CLI as
 // an array - so a value can never turn into a second command. A run that exits non-zero answers
 // ok:false with its exit code and its own output, so a failure is readable rather than silent.
 import { spawn } from 'node:child_process';

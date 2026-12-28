@@ -67,6 +67,16 @@ public class PipelineService {
         properties.put("steps", Map.of("type", "object", "enabled", false));
         properties.put("created", Map.of("type", "date"));
         properties.put("updated", Map.of("type", "date"));
+        // The timer finds the due pipelines with a range query on nextRun, so the schedule is mapped
+        // rather than left to the first document that carries one
+        properties.put("schedule", Map.of("type", "object", "properties", Map.of(
+                "enabled", Map.of("type", "boolean"),
+                "everyMs", Map.of("type", "long"),
+                "nextRun", Map.of("type", "long"),
+                "query", Map.of("type", "text"),
+                "model", Map.of("type", "keyword"),
+                "persona", Map.of("type", "keyword"),
+                "created", Map.of("type", "date"))));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("settings", Map.of("number_of_shards", 1, "number_of_replicas", 0));
         body.put("mappings", Map.of("properties", properties));
@@ -95,6 +105,10 @@ public class PipelineService {
             summary.put("tags", values(source.path("tags")));
             summary.put("steps", source.path("steps").size());
             summary.put("updated", source.path("updated").asText(""));
+            // the timer's own state, so a list of pipelines says which of them run on a schedule
+            if (source.has("schedule") && source.path("schedule").isObject()) {
+                summary.put("schedule", source.path("schedule"));
+            }
             out.add(summary);
         }
         return out;
@@ -236,6 +250,8 @@ public class PipelineService {
     /**
      * Writes the thirty-one sample pipelines into the index. A pipeline that is already stored is left
      * alone unless replace is on, so seeding twice never overwrites a definition that was edited.
+     * The two benchmark samples carry their hourly schedule in the document itself, so a fresh
+     * install starts with both of them running once an hour.
      */
     public Map<String, Object> seed(boolean replace) {
         ensureIndex();

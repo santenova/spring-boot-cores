@@ -4,12 +4,16 @@
 # rewritten, ingest, the three search modes, tag
 # navigation, RAG synthesis, then the background ingest job with its cancel, both export
 # formats, the overview report, every file in sample-data posted to the file ingest, and one
-# RAG chat turn.
+# RAG chat turn. The last section runs the two tool containers: the schema-aware es-cli and the
+# thinking CLI, each through the HTTP wrapper the tool registry calls, a real run per container
+# and the flags each wrapper refuses.
 #
 #   scripts/verify.sh                                  # http://localhost:8080, core "verify"
 #   scripts/verify.sh http://host:8080 mycore
 #   VERIFY_QUERY="microplastics in marine food webs and marine conservation" scripts/verify.sh
 #   VERIFY_NETWORK_TIMEOUT=1800 scripts/verify.sh      # the bound on one network turn, 900s by default
+#   VERIFY_CLI_TIMEOUT=600 scripts/verify.sh           # the bound on one tool container run, 300s
+#   VERIFY_ES_CLI_URL=http://localhost:8090 VERIFY_THINK_URL=http://localhost:8091 scripts/verify.sh
 #
 # The network section of this run is the same set of example turns scripts/seed-network.sh runs on
 # its own, so a slow or failing turn can be read there without the rest of the run.
@@ -812,7 +816,79 @@ if [ "${S3_VERIFY:-false}" = "true" ]; then
   expect s3-tenant-index "$TMP/s3-ingest.out" '"indexPrefix":"knowledge_s3_' "the import names the tenant-prefixed index"
 fi
 
-say "14 Cleanup - not run, it would drop the documents"
+say "14 Tool containers - es-cli and the thinking CLI behind their wrappers"
+# Both tool containers answer on the stack network: es-cli-http on 8090, think-http on 8091, and
+# nginx does not route to either. Run from the host, those names do not resolve, so point the two
+# variables at the loopback ports the compose file publishes. A wrapper that does not answer is
+# skipped with a note rather than counted as a failure, so the section is honest outside compose
+# too - and neither wrapper takes the session header, because neither is behind the gateway.
+ES_CLI_URL="${VERIFY_ES_CLI_URL:-http://es-cli-http:8090}"
+THINK_CLI_URL="${VERIFY_THINK_URL:-http://think-http:8091}"
+CLI_TIMEOUT="${VERIFY_CLI_TIMEOUT:-300}"
+
+# cli_up asks the wrapper's own health: anything but an answer means it is not reachable here.
+cli_up() { command curl -sS --max-time 5 -o /dev/null "$1/health" 2>/dev/null; }
+
+cli_health() { # cli_health <label> <url>
+  local code
+  code=$(command curl -sS --max-time 10 -o "$TMP/$1.out" -w '%{http_code} %{time_total}' "$2/health")
+  check "$1" "$code" "$2/health"
+}
+
+cli_run() { # cli_run <label> <url> <json> - one run of a tool container, bounded by CLI_TIMEOUT
+  local code
+  code=$(command curl -sS --max-time "$CLI_TIMEOUT" -o "$TMP/$1.out" -w '%{http_code} %{time_total}' \
+    -X POST "$2/run" -H 'Content-Type: application/json' -d "$3")
+  check "$1" "$code" "$2/run"
+}
+
+cli_refused() { # cli_refused <label> <url> <json> - a run the wrapper must refuse before starting it
+  local code
+  code=$(command curl -sS --max-time 20 -o "$TMP/$1.out" -w '%{http_code} %{time_total}' \
+    -X POST "$2/run" -H 'Content-Type: application/json' -d "$3")
+  if [ "$(status "$code")" = "400" ]; then
+    report PASS "$1" "refused before a run" "$code" "$TMP/$1.out" quiet
+  else
+    report FAIL "$1" "expected 400" "$code" "$TMP/$1.out"
+  fi
+}
+
+if cli_up "$ES_CLI_URL"; then
+  cli_health cli-es-health "$ES_CLI_URL"
+  expect cli-es-service "$TMP/cli-es-health.out" '"service":"es-cli-http"' "the wrapper names itself"
+  expect cli-es-flags "$TMP/cli-es-health.out" '"flags"' "it lists the flags a run may use"
+  # the CLI itself, over the wrapper: the schema of every index, then three documents of the core
+  cli_run cli-es-fields "$ES_CLI_URL" '{"command":"-i _all --list-fields"}'
+  expect cli-es-ok "$TMP/cli-es-fields.out" '"ok":true' "the CLI ran and exited zero"
+  expect cli-es-output "$TMP/cli-es-fields.out" '"output"' "the run's output is in the answer"
+  cli_run cli-es-args "$ES_CLI_URL" "{\"args\":[\"-i\",\"$CORE_INDEX\",\"-n\",\"3\"]}"
+  expect cli-es-args-ok "$TMP/cli-es-args.out" '"ok":true' "the same run as an argument array"
+  # the wrapper is not a way to another cluster, and it starts nothing it cannot run
+  cli_refused cli-es-esurl "$ES_CLI_URL" '{"args":["-i","_all","--es-url","http://elsewhere:9200"]}'
+  expect cli-es-esurl-why "$TMP/cli-es-esurl.out" 'not one a run may use' "it says which flags a run may use"
+  cli_refused cli-es-empty "$ES_CLI_URL" '{}'
+else
+  printf '  SKIP  %-16s no answer from %s/health - outside compose, set VERIFY_ES_CLI_URL\n' "cli-es" "$ES_CLI_URL"
+fi
+
+if cli_up "$THINK_CLI_URL"; then
+  cli_health cli-think-health "$THINK_CLI_URL"
+  expect cli-think-service "$TMP/cli-think-health.out" '"service":"think-http"' "the wrapper names itself"
+  expect cli-think-refused "$TMP/cli-think-health.out" '"refused"' "it names the flags it will not run"
+  # --help is the CLI without a model call: it prints its own usage and exits
+  cli_run cli-think-help "$THINK_CLI_URL" '{"args":["--help"]}'
+  expect cli-think-help-ok "$TMP/cli-think-help.out" '"ok":true' "the CLI started and exited zero"
+  # one real turn: the prompt goes to this stack's Ollama and the answer comes back in the output
+  cli_run cli-think-run "$THINK_CLI_URL" '{"command":"--prompt \"Answer with the single word: ready\" --think"}'
+  expect cli-think-run-ok "$TMP/cli-think-run.out" '"ok":true' "the prompt ran through the thinking CLI"
+  expect cli-think-run-output "$TMP/cli-think-run.out" '"output"' "the model's answer is in the output"
+  # a session flag needs a person at a terminal, so the wrapper refuses it before starting anything
+  cli_refused cli-think-interactive "$THINK_CLI_URL" '{"args":["--interactive"]}'
+else
+  printf '  SKIP  %-16s no answer from %s/health - outside compose, set VERIFY_THINK_URL\n' "cli-think" "$THINK_CLI_URL"
+fi
+
+say "15 Cleanup - not run, it would drop the documents"
 printf '  curl -X DELETE %s/knowledge_file_verify_http\n' "$BASE"
 printf '  curl -X DELETE %s/api/cores/%s\n' "$BASE" "$CORE_INDEX"
 printf '  curl -X DELETE %s/knowledge_file_verify_upload\n' "$BASE"

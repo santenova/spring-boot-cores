@@ -6,9 +6,9 @@ A pipeline is a JSON document in knowledge_pipelines: an ordered list of searche
 
 | Method | Path | Arguments | What it does |
 | --- | --- | --- | --- |
-| GET | `/api/pipeline` | - | Every stored pipeline, newest change first |
+| GET | `/api/pipeline` | - | Every stored pipeline, newest change first, each with the schedule the timer runs it on - enabled, everyMs, the query and the next run due - which is what the Scheduled pipelines card on the documentation page reads |
 | GET | `/api/pipeline/components` | - | The components a pipeline is built from, each with the endpoint it mirrors and the steps it adds |
-| POST | `/api/pipeline/seed` | - | Write the eighteen sample pipelines; replace=true rewrites the ones already stored |
+| POST | `/api/pipeline/seed` | - | Write the thirty-one sample pipelines; replace=true rewrites the ones already stored. The two benchmark pipelines - embedding-benchmark and ollama-speed-test - are seeded with an hourly schedule already switched on, so their timings refresh without a schedule being defined first |
 | GET | `/api/pipeline/{id}` | - | One pipeline, the whole JSON definition including every step |
 | POST | `/api/pipeline` | - | Create a pipeline: the id comes from the body or from the name, and the steps are validated before they are stored |
 | PUT | `/api/pipeline/{id}` | - | Update name, description, tags, steps, persona or model, then the whole definition is validated again |
