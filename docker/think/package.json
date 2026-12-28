@@ -37,7 +37,7 @@
   ],
   "dependencies": {
     "@elastic/elasticsearch": "^8.19.2",
-    "@santex/ollama-spaceship-sdk": "^1.0.6",
+    "@santex/ollama-spaceship-sdk": "^1.2.3",
     "elasticsearch": "^16.7.3",
     "vitest": "^5.1.2"
   },
