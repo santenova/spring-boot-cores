@@ -65,28 +65,10 @@ graph TB
 ## Key Concepts & Design Principles
 
 ### Key Concepts
-
-<div class="grid cards" markdown>
-
--   :material-layers-outline: **[Layered Service Architecture](docs/endpoints/)**
-
-    ---
-
-    Spring Boot 3 (Java 21) controllers (`web/`) delegating to domain services (`service/`) with externalized configuration (`TacticalProperties`).
-
--   :material-robot: **[Hybrid RAG & Persona Network](docs/endpoints/)**
-
-    ---
-
-    Document ingestion into Elasticsearch vector cores, hybrid RRF search (BM25 + kNN), multi-step pipelines, and multi-persona synthesis via Ollama.
-
--   :material-docker: **[Containerized Stack & Gateways](docker/docker-compose.yml)**
-
-    ---
-
-    Docker Compose orchestration behind an `nginx` HTTPS reverse proxy with `Keycloak` session enforcement and sandboxed HTTP CLI tool wrappers.
-
-</div>
+- [Keycloak Session Gateway Flow](#keycloak-session-gateway-flow)
+- [Persona Network Flow](#persona-network-flow)
+- [Idea Pipeline Flow](#idea-pipeline-flow)
+- [Scheduled Pipeline Execution Flow](#scheduled-pipeline-execution-flow)
 
 ### Design Principles
 
