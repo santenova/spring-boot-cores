@@ -1,4 +1,23 @@
 
+# Tactical Core (`tactical-core`) Architecture Overview
+
+`tactical-core` is a Spring Boot 3 (Java 21) port of the Tactical knowledge core. It ingests documents from Elasticsearch, local files, HTTP URLs, and S3 buckets into vector knowledge cores, performs BM25, kNN, and hybrid Reciprocal Rank Fusion (RRF) searches, and synthesizes cited answers through OpenAI-compatible Ollama endpoints. Multi-persona networks, automated pipelines, and sandboxed CLI tool wrappers run together in Docker Compose behind an `nginx` gateway with optional `Keycloak` session authentication.
+
+## Contents
+
+- [System Architecture](#system-architecture)
+- [Key Concepts & Design Principles](#key-concepts--design-principles)
+- [Hybrid RRF Search & Ingest Architecture](#hybrid-rrf-search--ingest-architecture)
+- [LLM Routing, Telemetry & Budget Governance](#llm-routing-telemetry--budget-governance)
+- [Sandboxed Tool Containers Architecture](#sandboxed-tool-containers-architecture)
+- [Docker Compose Overlays Architecture](#docker-compose-overlays-architecture)
+- [Keycloak Session Gateway Flow](#keycloak-session-gateway-flow)
+- [Persona Network Flow](#persona-network-flow)
+- [Idea Pipeline Flow](#idea-pipeline-flow)
+- [Scheduled Pipeline Execution Flow](#scheduled-pipeline-execution-flow)
+
+---
+
 
 ## System Architecture
 
@@ -791,25 +810,6 @@ Every endpoint the service answers, as Markdown: 174 calls in 20 areas, one file
 | GET | `/api/reports/overview` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
 | DELETE | `/api/cores/knowledge_core_verify` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
 
-
-# Tactical Core (`tactical-core`) Architecture Overview
-
-`tactical-core` is a Spring Boot 3 (Java 21) port of the Tactical knowledge core. It ingests documents from Elasticsearch, local files, HTTP URLs, and S3 buckets into vector knowledge cores, performs BM25, kNN, and hybrid Reciprocal Rank Fusion (RRF) searches, and synthesizes cited answers through OpenAI-compatible Ollama endpoints. Multi-persona networks, automated pipelines, and sandboxed CLI tool wrappers run together in Docker Compose behind an `nginx` gateway with optional `Keycloak` session authentication.
-
-## Contents
-
-- [System Architecture](#system-architecture)
-- [Key Concepts & Design Principles](#key-concepts--design-principles)
-- [Hybrid RRF Search & Ingest Architecture](#hybrid-rrf-search--ingest-architecture)
-- [LLM Routing, Telemetry & Budget Governance](#llm-routing-telemetry--budget-governance)
-- [Sandboxed Tool Containers Architecture](#sandboxed-tool-containers-architecture)
-- [Docker Compose Overlays Architecture](#docker-compose-overlays-architecture)
-- [Keycloak Session Gateway Flow](#keycloak-session-gateway-flow)
-- [Persona Network Flow](#persona-network-flow)
-- [Idea Pipeline Flow](#idea-pipeline-flow)
-- [Scheduled Pipeline Execution Flow](#scheduled-pipeline-execution-flow)
-
----
 
 Back to the [project README](../README.md).
 
