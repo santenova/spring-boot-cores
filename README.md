@@ -79,6 +79,158 @@ graph TB
 
 ---
 
+##### Topic Ingestion & Async Job Lifecycle
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant IngestAPI as Ingest & Jobs API<br/>(/api/ingest*)
+    participant JobMgr as Background Job Runner<br/>(/api/ingest/jobs)
+    participant SearchSvc as Query Expansion &<br/>Relevance Scorer
+    participant EmbedSvc as EmbeddingService<br/>(Ollama /v1/embeddings)
+    participant ES as Elasticsearch 8.x<br/>(Source Indices, Core & Logs)
+
+    %% Phase 1: Submission
+    rect rgb(30, 41, 59)
+        Note over Client,ES: Phase 1: Async Job Submission (or Sync POST /api/ingest)
+        Client->>IngestAPI: POST /api/ingest/jobs<br/>{"queries": [...], "coreName": "...", "embed": true, "relevanceCheck": true}
+        IngestAPI->>JobMgr: Queue background job & assign {id}
+        JobMgr->>ES: Persist initial job state (status: queued)
+        IngestAPI-->>Client: 202 Accepted {"id": "{id}", "status": "queued"}
+    end
+
+    %% Phase 2: Query Expansion, Filtering & Embedding
+    rect rgb(15, 23, 42)
+        Note over JobMgr,ES: Phase 2: Topic Search, Relevance Pass & Vector Cap (500 Hits)
+        JobMgr->>ES: Update job status (running)
+        JobMgr->>SearchSvc: Expand topic queries (expandQueries)
+        loop For Each Expanded Term
+            SearchSvc->>ES: Search across all existing source indices
+            ES-->>SearchSvc: Candidate source documents
+        end
+        opt relevanceCheck = true
+            SearchSvc->>SearchSvc: Merge hits & score against original query<br/>(Filter below relevanceThreshold, default 0.5)
+        end
+        opt embed = true
+            Note right of SearchSvc: Stops collecting at 500 hits<br/>(1 model call per document)
+            SearchSvc->>EmbedSvc: Generate dense vectors for surviving hits
+            EmbedSvc-->>SearchSvc: Dense vectors attached
+        end
+        SearchSvc->>ES: Tag & bulk index into knowledge_core_{coreName}
+        ES-->>SearchSvc: Indexed counts & knowledge_ingest_log entry
+    end
+
+    %% Phase 3: Polling & Cancellation
+    rect rgb(30, 41, 59)
+        Note over Client,ES: Phase 3: Status Polling & Optional Cancellation
+        loop Poll Until Terminal State
+            Client->>IngestAPI: GET /api/ingest/jobs/{id}
+            IngestAPI->>JobMgr: Fetch live counts & log lines
+            JobMgr-->>IngestAPI: Status (running -> done / failed)
+            IngestAPI-->>Client: 200 OK (Progress counts & filtered metrics)
+        end
+        opt Cancel Active Job
+            Client->>IngestAPI: DELETE /api/ingest/jobs/{id}
+            IngestAPI->>JobMgr: Abort worker & mark cancelled
+            IngestAPI-->>Client: 200 OK
+        end
+    end
+```
+
+### S3 Multi-Tenant Streaming Ingestion
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant S3API as S3 Ingest & Profiles API<br/>(/api/ingest/s3*)
+    participant S3Client as Custom S3 Request Signer<br/>(MinIO / Ceph / Wasabi / AWS)
+    participant S3Bucket as S3-Compatible Bucket
+    participant IngestSvc as Shaping & Mapping<br/>Pipeline
+    participant ES as Elasticsearch 8.x<br/>(knowledge_s3_<tenant>_<name>)
+
+    %% Phase 1: Tenant Profile Lookup
+    rect rgb(30, 41, 59)
+        Note over Client,ES: Phase 1: Tenant Profile Resolution
+        opt Configure Tenant Profile (Optional)
+            Client->>S3API: POST /api/ingest/s3/profiles<br/>{"id": "acme", "tenant": "acme", "bucket": "...", "endpoint": "..."}
+            S3API->>ES: Store profile credentials (never returned in GET)
+            S3API-->>Client: 200 OK
+        end
+        Client->>S3API: POST /api/ingest/s3?profile=acme&prefix=exports/&stream=true
+        S3API->>ES: Resolve tenant profile & bucket config
+        ES-->>S3API: Profile (tenant: acme, endpoint, keys)
+        S3API-->>Client: SSE Frame [profile]: Resolved tenant & bucket
+    end
+
+    %% Phase 2: Per-Object Signed Fetch & Indexing
+    rect rgb(15, 23, 42)
+        Note over S3API,ES: Phase 2: Object Listing, Custom Signing & Streamed Indexing
+        S3API->>S3Client: List matching objects (prefix / keys / limit)
+        S3Client->>S3Bucket: Signed ListObjects request
+        S3Bucket-->>S3Client: Matching object keys
+
+        loop For Each S3 Object
+            S3Client->>S3Bucket: Signed GetObject stream
+            S3Bucket-->>S3Client: Object byte stream
+            S3API-->>Client: SSE Frame [fetch]: Object key & byte size
+            S3Client->>IngestSvc: Read array elements, shape fields, map & embed
+            IngestSvc->>ES: Bulk index into knowledge_s3_{tenant}_{name}
+            ES-->>IngestSvc: Indexed document count
+            S3API-->>Client: SSE Frame [indexed]: Index name & record count
+        end
+    end
+
+    %% Phase 3: Final Totals & Audit Log
+    rect rgb(30, 41, 59)
+        Note over S3API,ES: Phase 3: Ledger Logging & Stream Completion
+        IngestSvc->>ES: Write audit entry to knowledge_ingest_log & import ledger
+        S3API-->>Client: SSE Frame [done]: Total objects, records & indices created
+    end
+```
+
+
+### File & HTTP Record Shaping Pipeline
+
+```mermaid
+flowchart LR
+    %% Dark-slate & vibrant accent palette matching README.md
+    classDef input fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    classDef shape fill:#0f172a,stroke:#a855f7,stroke-width:1.5px,color:#f3e8ff
+    classDef gate fill:#1e1b4b,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    classDef store fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5
+
+    subgraph Sources["1. Input Sources"]
+        direction TB
+        F_Multi["Multipart / Piped File<br/>(POST /api/ingest/file)"]:::input
+        F_HTTP["Remote URL Stream<br/>(POST /api/ingest/http)<br/><i>SSE every 0.5 MB if stream=true</i>"]:::input
+    end
+
+    subgraph Shaping["2. Record Parsing & Shaping"]
+        direction TB
+        Step1["<b>Parse & Extract</b><br/>mode: auto | blocks | lines | file<br/>array: extract nested array<br/>flatten: flatten nested objects"]:::shape
+        Step2["<b>Filter & Identity</b><br/>include / exclude (prefix*)<br/>idField & idMode=create<br/><i>(Rejects existing IDs)</i>"]:::shape
+        Step3["<b>Schema & Vectors</b><br/>Inferred or custom mapping<br/>embed: field list -> densevector"]:::shape
+    end
+
+    subgraph Decision["3. Execution Mode"]
+        direction TB
+        Dry{"dryRun=true?"}:::gate
+        DryOut["Return Inferred Mapping<br/><i>(0 documents written)</i>"]:::input
+    end
+
+    subgraph Targets["4. Persistence & Audit"]
+        direction TB
+        Idx["<b>Elasticsearch Index</b><br/>knowledge_file_&lt;stem&gt;_&lt;stamp&gt;<br/>or named index (recreate / append)"]:::store
+        Ledger["<b>Audit & Ledger</b><br/>knowledge_ingest_log<br/>/api/ingest/imports"]:::store
+    end
+
+    F_Multi & F_HTTP --> Step1 --> Step2 --> Step3 --> Dry
+    Dry -->|"Yes"| DryOut
+    Dry -->|"No"| Idx --> Ledger
+```
+
 ## Hybrid RRF Search & Ingest Architecture
 
 `tactical-core` transforms raw sources—existing Elasticsearch indices, uploaded files (CSV, NDJSON, JSON), remote HTTP URLs, and S3 object profiles—into vector-enabled **Knowledge Cores** (`knowledge_core_*`) and queries them using lexical, semantic, or Reciprocal Rank Fusion (RRF) retrieval.
