@@ -932,7 +932,8 @@ say "15 Cleanup - IS run, it would drop the documents"
 
 set=$(curl -s "$ESBASE/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
 for i in $set; do
-    curl -X DELETE "$ESBASE/$i"
+    curl -X DELETE "$ESBASE/$i";
+    echo 
 done
 
 

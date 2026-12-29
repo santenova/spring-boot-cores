@@ -1,4 +1,4 @@
-# Tactical Core (`tactical-core`) Architecture Overview
+# (`tactical-core`) Architecture Overview
 
 `tactical-core` is a Spring Boot 3 (Java 21) port of the Tactical knowledge core. It ingests documents from Elasticsearch, local files, HTTP URLs, and S3 buckets into vector knowledge cores, performs BM25, kNN, and hybrid Reciprocal Rank Fusion (RRF) searches, and synthesizes cited answers through OpenAI-compatible Ollama endpoints. Multi-persona networks, automated pipelines, and sandboxed CLI tool wrappers run together in Docker Compose behind an `nginx` gateway with optional `Keycloak` session authentication.
 
