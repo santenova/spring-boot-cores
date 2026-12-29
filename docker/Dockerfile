@@ -14,7 +14,7 @@ WORKDIR /app
 # rebuilds the jar without downloading them again
 COPY pom.xml .
 RUN mvn -q -B dependency:go-offline
-
+# RUN mvn -q -B dependency:resolve dependency:resolve-plugins
 # sample-data sits at the project root and the pom declares it as a resource, so it is copied
 # with the sources; without it the personas are missing and the service starts with an empty
 # registry
