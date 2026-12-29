@@ -26,6 +26,7 @@
 # answer at all. The exit code is the number of failures.
 set -u
 
+ESBASE="http://localhost:9200"
 BASE="${1:-http://localhost:8080}"
 BASE="${BASE%/}"
 CORE="${2:-verify}"
@@ -468,7 +469,6 @@ expect conv-append-kept "$TMP/conv-read2.out" 'North Sea' "the earlier turns are
 expect conv-append-new "$TMP/conv-read2.out" 'cheapest' "the follow-up turn was appended to the same thread"
 del conv-delete "/api/chat/conversation/$CONV"  
 END_COMMENT
-
 
 
 say "2  Personas - import the export, then define the Marine Biologist every call below names"
@@ -926,7 +926,17 @@ else
   printf '  SKIP  %-16s no answer from %s/health - outside compose, set VERIFY_THINK_URL\n' "cli-think" "$THINK_CLI_URL"
 fi
 
-say "15 Cleanup - not run, it would drop the documents"
+
+
+say "15 Cleanup - IS run, it would drop the documents"
+
+set=$(curl -s "$ESBASE/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
+for i in $set; do
+    curl -X DELETE "$ESBASE/$i"
+done
+
+
+
 printf '  curl -X DELETE %s/knowledge_file_verify_http\n' "$BASE"
 printf '  curl -X DELETE %s/api/cores/%s\n' "$BASE" "$CORE_INDEX"
 printf '  curl -X DELETE %s/knowledge_file_verify_upload\n' "$BASE"
@@ -935,6 +945,7 @@ printf '  curl -X DELETE %s/knowledge_file_verify_piped\n' "$BASE"
 printf '  curl -X DELETE %s/knowledge_file_verify_quoted\n' "$BASE"
 printf '  curl -X DELETE %s/knowledge_file_verify_documents\n' "$BASE"
 printf '  curl -X DELETE %s/knowledge_file_verify_personas\n' "$BASE"
+printf '  curl -X DELETE %s/knowledge_file_verify_personas_export\n' "$BASE"
 printf '  curl -X DELETE %s/knowledge_file_verify_personas_export\n' "$BASE"
 printf '  # the split indices: knowledge_set_verify_set_<stamp>_videos and _tweets\n'
 printf '  # the two auto-named uploads: knowledge_file_records_<stamp>, one per upload\n'
