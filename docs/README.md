@@ -70,19 +70,19 @@ graph TB
 
 <div class="grid cards" markdown>
 
--   :material-layers-outline: **[Layered Service Architecture](docs/endpoints/)**
+-   :material-layers-outline: **[Layered Service Architecture](endpoints/)**
 
     ---
 
     Spring Boot 3 (Java 21) controllers (`web/`) delegating to domain services (`service/`) with externalized configuration (`TacticalProperties`).
 
--   :material-robot: **[Hybrid RAG & Persona Network](docs/endpoints/)**
+-   :material-robot: **[Hybrid RAG & Persona Network](endpoints/)**
 
     ---
 
     Document ingestion into Elasticsearch vector cores, hybrid RRF search (BM25 + kNN), multi-step pipelines, and multi-persona synthesis via Ollama.
 
--   :material-docker: **[Containerized Stack & Gateways](docker/docker-compose.yml)**
+-   :material-docker: **[Containerized Stack & Gateways](docs/docker-compose-overlays-architecture-overview.md)**
 
     ---
 
