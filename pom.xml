@@ -38,6 +38,13 @@
       <artifactId>spring-boot-starter-validation</artifactId>
     </dependency>
 
+
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+    </dependency>
+
+
     <!-- IDE metadata for the tactical.* properties; compile time only -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
