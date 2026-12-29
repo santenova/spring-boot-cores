@@ -18,15 +18,19 @@ WORKDIR /app
 RUN git clone --depth 1 --branch "${ES_CLI_REF}" "${ES_CLI_REPO}" . \
  && rm -rf .git
 
+
+RUN npm install
 # tsx and typescript are devDependencies, and they are the runner, so nothing is omitted here.
 # The dependencies are installed where the clone keeps its package.json: at the root, and under app/
 # as well when a fork nests the project there. npm ci when a lockfile came with it, install otherwise.
-RUN if [ -f package.json ]; then \
-      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi; \
-    fi \
- && if [ -f app/package.json ]; then \
-      cd app && if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi; \
-    fi
+#RUN if [ -f package.json ]; then \
+#      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi; \
+#    fi \
+# && if [ -f app/package.json ]; then \
+#      cd app && if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi; \
+#    fi
+
+
 
 COPY entrypoint.sh /usr/local/bin/es-cli
 RUN chmod +x /usr/local/bin/es-cli
