@@ -1,56 +1,6 @@
-# (`tactical-core`) 
 
-**📚 Full API Reference:** Explore all **174 endpoints across 20 modules** in the **[tactical-core API Catalog](docs/README.md)** (also served live at `http://localhost:8080/` and `/api/help`).
 
-### Quick API Navigation
-
-#### 1. Platform, Security & LLM Routing (28 Calls)
-
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Installation & Help](docs/endpoints/install.md)** | 5 | Built-in UI (`/`, `/chat`), health checks (`/api/health`), model listings, and live help JSON (`/api/help`) |
-| **[API Keys](docs/endpoints/keys.md)** | 3 | Key creation, revocation, `X-API-Key` / Bearer auth, and per-minute rate limiting |
-| **[Keycloak Session Gateway](docs/endpoints/session.md)** | 9 | OIDC login/callback, `HttpOnly` session cookies, session key rotation, and audit trails |
-| **[LLM Endpoints & Budgets](docs/endpoints/llm.md)** | 11 | Multi-host routing, speed tests, embedding benchmarks, daily token caps, and `WS /ws/telemetry` |
-
-#### 2. Ingestion, Cores & Storage (35 Calls)
-
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[File, HTTP, S3 & Topic Ingest](docs/endpoints/ingest.md)** | 25 | Multipart/piped uploads, URL/S3 SSE streaming, field shaping, vector embedding, and async jobs |
-| **[Cores, Export & Reports](docs/endpoints/cores.md)** | 6 | Knowledge core listing, mapping inspection/repair, vector-free exports, and overview reports |
-| **[Index Scrolling](docs/endpoints/scroll.md)** | 4 | Snapshot-consistent cursor pagination beyond the 10,000-document `from/size` window |
-
-#### 3. Search, RAG & Automation (31 Calls)
-
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Search & Insights](docs/endpoints/search.md)** | 9 | BM25, kNN, and hybrid RRF search plus tag facets, summaries, keywords, open questions, and gaps |
-| **[RAG Synthesis](docs/endpoints/rag.md)** | 2 | Grounded answers with numbered source citations via `/api/rag/chat` and `/api/rag/synthesize` |
-| **[Pipelines](docs/endpoints/pipeline.md)** | 14 | Multi-step retrieval/rerank/LLM workflows, cron/interval scheduling, and run-to-run diffs |
-| **[Prompt Queues](docs/endpoints/queue.md)** | 6 | Batch execution of a stored prompt template across a list of input strings with run history |
-
-#### 4. Personas & Multi-Agent Flows (43 Calls)
-
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Chat & Personas](docs/endpoints/chat.md)** | 16 | Persona CRUD/import, automatic persona routing, single-turn chat, SSE streaming, and conversations |
-| **[Persona Network](docs/endpoints/network.md)** | 15 | Multi-agent task decomposition, tool bindings, conversation state, and win-win project manifests |
-| **[Idea Pipeline](docs/endpoints/ideas.md)** | 10 | Three-stage versioned idea generation, semantic/CLI idea search, and multi-step expansion |
-| **[Genetic Selection](docs/endpoints/evolve.md)** | 2 | Evolutionary optimization of vital personas, moderators, and subtask splits across turns |
-
-#### 5. Prompting, Transforms & Custom Tools (37 Calls)
-
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Text Transforms](docs/endpoints/text.md)** | 12 | Correction (grammar, bias, consistency), translation/transcreation, SEO improvement, and variations |
-| **[Prompt Enhancement](docs/endpoints/prompt.md)** | 5 | Structural prompt expansion adding role, context, constraints, and output formatting |
-| **[Prompt Versions](docs/endpoints/prompts.md)** | 10 | Versioned prompt template registry with revision history and active-version promotion |
-| **[Solution Solver](docs/endpoints/solution.md)** | 3 | Three-step solver: task sharpening, persona expertise ranking, and tailored voice synthesis |
-| **[Custom Tools](docs/endpoints/tools.md)** | 7 | Sandboxed HTTP tool registry with `{{placeholder}}` templating and CLI wrappers (`es-cli`, `think`) |
-  
-
-# Architecture Overview
+# (`tactical-core`) Architecture Overview
 
 `tactical-core` is a Spring Boot 3 (Java 21) port of the Tactical knowledge core. It ingests documents from Elasticsearch, local files, HTTP URLs, and S3 buckets into vector knowledge cores, performs BM25, kNN, and hybrid Reciprocal Rank Fusion (RRF) searches, and synthesizes cited answers through OpenAI-compatible Ollama endpoints. Multi-persona networks, automated pipelines, and sandboxed CLI tool wrappers run together in Docker Compose behind an `nginx` gateway with optional `Keycloak` session authentication.
 

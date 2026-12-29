@@ -1,273 +1,107 @@
-> **📚 Full API Reference:** Explore all **174 endpoints across 20 modules** in the **[tactical-core API Catalog](docs/README.md)** (also served live at `http://localhost:8080/` and `/api/help`).
+# tactical-core API-Referenz
 
-### Quick API Navigation
+Dieses Verzeichnis dokumentiert alle **174 Endpunkte in 20 Bereichen** und bleibt synchron mit der Weboberfläche (`http://localhost:8080/`) sowie `/api/help`.
 
-#### 1. Platform, Security & LLM Routing (28 Calls)
+## Globale Konventionen
 
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Installation & Help](docs/endpoints/install.md)** | 5 | Built-in UI (`/`, `/chat`), health checks (`/api/health`), model listings, and live help JSON (`/api/help`) |
-| **[API Keys](docs/endpoints/keys.md)** | 3 | Key creation, revocation, `X-API-Key` / Bearer auth, and per-minute rate limiting |
-| **[Keycloak Session Gateway](docs/endpoints/session.md)** | 9 | OIDC login/callback, `HttpOnly` session cookies, session key rotation, and audit trails |
-| **[LLM Endpoints & Budgets](docs/endpoints/llm.md)** | 11 | Multi-host routing, speed tests, embedding benchmarks, daily token caps, and `WS /ws/telemetry` |
+- **Basis-URL:** Standardmäßig `http://localhost:8080`, sofern kein anderer Host angegeben ist.
+- **Authentifizierung:** Bei aktivierter Sicherheit (`tactical.security.enabled`) erwartet `/api` einen Schlüssel per `X-API-Key` oder `Authorization: Bearer` (`401` bei ungültigem Schlüssel, `429` bei überschrittenem Minutenlimit). Öffentliche Routen wie `/`, `/chat`, `/api/health`, `/api/help` und `/ws/telemetry` bleiben offen.
+- **Formate & Fehler:** JSON-Payloads (außer Multipart-Uploads) und flache `{"error":"..."}`-Antworten; Chat-Routen nutzen das OpenAI-Fehlerformat.
+- **Streams & Kontingente:** `POST /api/chat/stream` sowie Importe mit `stream=true` senden SSE-Frames, `WS /ws/telemetry` liefert Live-Events und tägliche Token-Limits werden unter `/api/llm/usage` ausgewiesen.
 
-#### 2. Ingestion, Cores & Storage (35 Calls)
+## Architektur-Übersicht
 
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[File, HTTP, S3 & Topic Ingest](docs/endpoints/ingest.md)** | 25 | Multipart/piped uploads, URL/S3 SSE streaming, field shaping, vector embedding, and async jobs |
-| **[Cores, Export & Reports](docs/endpoints/cores.md)** | 6 | Knowledge core listing, mapping inspection/repair, vector-free exports, and overview reports |
-| **[Index Scrolling](docs/endpoints/scroll.md)** | 4 | Snapshot-consistent cursor pagination beyond the 10,000-document `from/size` window |
+```mermaid
+flowchart TB
+    classDef gateway fill:#1e1b4b,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    classDef data fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    classDef search fill:#0f172a,stroke:#10b981,stroke-width:2px,color:#ecfdf5
+    classDef agents fill:#2e1065,stroke:#a855f7,stroke-width:2px,color:#f3e8ff
+    classDef tools fill:#31102f,stroke:#f43f5e,stroke-width:2px,color:#ffe4e6
 
-#### 3. Search, RAG & Automation (31 Calls)
+    subgraph G1["1. Plattform & Routing (28 Calls)"]
+        direction LR
+        A1["Install & Help (5)"]:::gateway
+        A2["API Keys (3)"]:::gateway
+        A3["Keycloak Session (9)"]:::gateway
+        A4["LLM Hosts & Budgets (11)"]:::gateway
+    end
 
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Search & Insights](docs/endpoints/search.md)** | 9 | BM25, kNN, and hybrid RRF search plus tag facets, summaries, keywords, open questions, and gaps |
-| **[RAG Synthesis](docs/endpoints/rag.md)** | 2 | Grounded answers with numbered source citations via `/api/rag/chat` and `/api/rag/synthesize` |
-| **[Pipelines](docs/endpoints/pipeline.md)** | 14 | Multi-step retrieval/rerank/LLM workflows, cron/interval scheduling, and run-to-run diffs |
-| **[Prompt Queues](docs/endpoints/queue.md)** | 6 | Batch execution of a stored prompt template across a list of input strings with run history |
+    subgraph G2["2. Ingestion & Cores (35 Calls)"]
+        direction LR
+        B1["File, HTTP & S3 Ingest (25)"]:::data
+        B2["Cores & Exports (6)"]:::data
+        B3["Index Scroll (4)"]:::data
+    end
 
-#### 4. Personas & Multi-Agent Flows (43 Calls)
+    subgraph G3["3. Suche & Automation (31 Calls)"]
+        direction LR
+        C1["Search & Insights (9)"]:::search
+        C2["Cited RAG (2)"]:::search
+        C3["Pipelines (14)"]:::search
+        C4["Prompt Queues (6)"]:::search
+    end
 
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Chat & Personas](docs/endpoints/chat.md)** | 16 | Persona CRUD/import, automatic persona routing, single-turn chat, SSE streaming, and conversations |
-| **[Persona Network](docs/endpoints/network.md)** | 15 | Multi-agent task decomposition, tool bindings, conversation state, and win-win project manifests |
-| **[Idea Pipeline](docs/endpoints/ideas.md)** | 10 | Three-stage versioned idea generation, semantic/CLI idea search, and multi-step expansion |
-| **[Genetic Selection](docs/endpoints/evolve.md)** | 2 | Evolutionary optimization of vital personas, moderators, and subtask splits across turns |
+    subgraph G4["4. Personas & Agenten (43 Calls)"]
+        direction LR
+        D1["Chat & Personas (16)"]:::agents
+        D2["Persona Network (15)"]:::agents
+        D3["Idea Pipeline (10)"]:::agents
+        D4["Genetic Selection (2)"]:::agents
+    end
 
-#### 5. Prompting, Transforms & Custom Tools (37 Calls)
+    subgraph G5["5. Transforms & Tools (37 Calls)"]
+        direction LR
+        E1["Text Transforms (12)"]:::tools
+        E2["Prompt Versions & Enhance (15)"]:::tools
+        E3["Solution Solver (3)"]:::tools
+        E4["Custom Tools (7)"]:::tools
+    end
 
-| Module | Calls | Endpoints & Capabilities |
-| :--- | :---: | :--- |
-| **[Text Transforms](docs/endpoints/text.md)** | 12 | Correction (grammar, bias, consistency), translation/transcreation, SEO improvement, and variations |
-| **[Prompt Enhancement](docs/endpoints/prompt.md)** | 5 | Structural prompt expansion adding role, context, constraints, and output formatting |
-| **[Prompt Versions](docs/endpoints/prompts.md)** | 10 | Versioned prompt template registry with revision history and active-version promotion |
-| **[Solution Solver](docs/endpoints/solution.md)** | 3 | Three-step solver: task sharpening, persona expertise ranking, and tailored voice synthesis |
-| **[Custom Tools](docs/endpoints/tools.md)** | 7 | Sandboxed HTTP tool registry with `{{placeholder}}` templating and CLI wrappers (`es-cli`, `think`) |
+    G1 ==> G2 ==> G3 ==> G4
+    G3 -.-> G5
+    G4 -.-> G5
+```
 
+## Modul-Verzeichnis nach Funktionsbereich
 
+### 1. Plattform, Sicherheit & LLM-Routing (28 Calls)
+- **[INSTALLATION](endpoints/install.md)** (5 Calls) – Systemstatus (`/api/health`), Modellliste und Hilfe-Katalog.
+- **[API KEYS](endpoints/keys.md)** (3 Calls) – Schlüsselverwaltung und Ratenbegrenzung pro Minute.
+- **[SESSION GATEWAY (KEYCLOAK)](endpoints/session.md)** (9 Calls) – OIDC-Login, Sitzungs-Cookies, Schlüsselrotation und Audit-Protokoll.
+- **[LLM ENDPOINTS](endpoints/llm.md)** (11 Calls) – OpenAI-kompatible Hosts, Geschwindigkeits-Tests, Token-Budgets und Telemetrie-Socket.
 
+### 2. Datenimport & Speicherverwaltung (35 Calls)
+- **[FILE INGESTION](endpoints/ingest.md)** (25 Calls) – Import lokaler Dateien, HTTP-URLs, S3-Buckets und Themen-Jobs inklusive Vektor-Embedding.
+- **[CORES, EXPORT & REPORTS](endpoints/cores.md)** (6 Calls) – Mapping-Prüfung, vektorfreie Exporte und Übersichtsberichte.
+- **[INDICE SCROLLING](endpoints/scroll.md)** (4 Calls) – Cursor-basierte Paginierung für große Indizes jenseits von 10.000 Dokumenten.
 
+### 3. Suche, RAG & Pipelines (31 Calls)
+- **[SEARCH & INSIGHT](endpoints/search.md)** (9 Calls) – BM25-, kNN- und Hybrid-RRF-Suche sowie Zusammenfassungen, Lücken- und Keyword-Analysen.
+- **[RAG](endpoints/rag.md)** (2 Calls) – Quellenbasierte Antworten mit nummerierten Belegen.
+- **[PIPELINES](endpoints/pipeline.md)** (14 Calls) – Mehrstufige Such- und Modell-Workflows inklusive Zeitsteuerung und Verlaufsvergleich.
+- **[QUEUES](endpoints/queue.md)** (6 Calls) – Stapelverarbeitung gespeicherter Prompts über Eingabelisten.
 
+### 4. Personas & Multi-Agenten-Systeme (43 Calls)
+- **[CHAT & PERSONAS](endpoints/chat.md)** (16 Calls) – Rollenverwaltung, automatisches Routing und Streaming-Konversationen.
+- **[PERSONA NETWORK](endpoints/network.md)** (15 Calls) – Aufgabenzerlegung über mehrere Personas, Tool-Aufrufe und Projekt-Manifeste.
+- **[IDEA PIPELINE](endpoints/ideas.md)** (10 Calls) – Versionierte Ideengenerierung, Suche und mehrstufige Ausarbeitung.
+- **[GENETIC SELECTION](endpoints/evolve.md)** (2 Calls) – Evolutionäre Optimierung von Persona-Pools und Teilaufgaben.
 
+### 5. Text-Transformation, Prompts & Tools (37 Calls)
+- **[TEXT TRANSFORMS](endpoints/text.md)** (12 Calls) – Korrektur, Übersetzung, SEO-Optimierung und Stilvarianten.
+- **[PROMPT ENHANCEMENT](endpoints/prompt.md)** (5 Calls) – Strukturierte Anreicherung von Prompts mit Rolle, Kontext und Formatvorgaben.
+- **[PROMPT VERSIONS](endpoints/prompts.md)** (10 Calls) – Versionshistorie und Aktivierung von Prompt-Vorlagen.
+- **[SOLUTION](endpoints/solution.md)** (3 Calls) – Dreistufige Problemlösung mit Aufgabenpräzisierung und Experten-Ranking.
+- **[CUSTOM TOOLS](endpoints/tools.md)** (7 Calls) – Registrierung gekapselter HTTP- und CLI-Werkzeuge mit Platzhaltern.
 
+## Alle 174 Endpunkte im Überblick
 
+<details>
+<summary>Komplette Endpunkt-Tabelle einblenden</summary>
 
-# tactical-core API reference
+<!-- Hier deine bestehende Tabelle aus docs/README.md (Zeilen GET / bis DELETE /api/cores/knowledge_core_verify) einfügen -->
 
-Every endpoint the service answers, as Markdown: 174 calls in 20 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
+</details>
 
-- **Base URL** - `http://localhost:8080` unless a command names another host.
-- **Keys** - with `tactical.security.enabled` on, every `/api` call carries a key in `X-API-Key` or as `Authorization: Bearer`. An unknown or missing key answers 401, a key over its per-minute rate answers 429. The documentation page, the chat page, `/api/health`, `/api/help` and the telemetry socket stay open.
-- **Errors** - a flat `{"error":"..."}` with the HTTP status, except the conversation endpoints, which answer the OpenAI envelope (`error` with `message`, `type`, `param` and `code`).
-- **Bodies** - JSON, except a multipart upload; every option of a file import is also readable from the query string, so a long request can be posted either way.
-- **Streams** - `POST /api/chat/stream`, and the two imports asked with `stream=true`, answer SSE `data:` frames; `WS /ws/telemetry` answers one `telemetry.event` frame per completed model call.
-- **Budgets** - a daily token cap per endpoint warns or refuses with 429, and the spend is shown beside the totals in `/api/llm/usage` and `/api/telemetry`.
-
-## The areas
-
-| Area | Calls | What it covers |
-| --- | --- | --- |
-| [INSTALLATION](endpoints/install.md) | 5 | Does the service answer, and does it see both dependencies? |
-| [API KEYS](endpoints/keys.md) | 3 | Who may call the service. Off by default; with tactical.security.enabled on, every /api call needs a key over X-API-Key or Authorization: Bearer, each key is limited per minute, and the key id is named in every usage... |
-| [LLM ENDPOINTS](endpoints/llm.md) | 11 | Every OpenAI-compatible host the service can talk to, one entry each and exactly one active. |
-| [PIPELINES](endpoints/pipeline.md) | 14 | A pipeline is a JSON document in knowledge_pipelines: an ordered list of searches, tag counts, cited answers, model passes, embedding benchmarks, directory imports and core ingests. |
-| [FILE INGESTION](endpoints/ingest.md) | 25 | A file becomes an index: its records are read, the mapping inferred, every record bulk indexed. |
-| [SEARCH & INSIGHT](endpoints/search.md) | 9 | One body, three retrieval modes, then the five insight calls over the hits a search returned: a summary, the keywords to try next, the questions left open, the evidence gaps, and an inventory of what was retrieved. |
-| [RAG](endpoints/rag.md) | 2 | Hits are traced back to the documents they came from, and the answer cites its sources by number. |
-| [QUEUES](endpoints/queue.md) | 6 | A queue is a stored prompt and a list of strings: one model call per string, with the prompt in front of it. |
-| [CHAT & PERSONAS](endpoints/chat.md) | 16 | A persona is imported or defined once, then named in the body; the answer reports which one framed it. |
-| [PERSONA NETWORK](endpoints/network.md) | 15 | One request that no single context window can hold. |
-| [IDEA PIPELINE](endpoints/ideas.md) | 10 | One long list, three calls, one index. A run writes the idea list of a prompt into knowledge_network_ideas, a second call searches what that run stored, and a third expands every stored idea into its manifest, its... |
-| [GENETIC SELECTION](endpoints/evolve.md) | 2 | An isolated layer over the persona network: it evolves three genes - the vital personas, the moderator and the division of the request into subtasks - one generation per turn of a conversation with the same persona pool. |
-| [TEXT TRANSFORMS](endpoints/text.md) | 12 | One endpoint, four modes, and named passes inside each: grammar, consistency, formatting, clarity and bias for correction; direct and transcreation for translation; concise, expand, flow, vocabulary and SEO for... |
-| [PROMPT ENHANCEMENT](endpoints/prompt.md) | 5 | One rough prompt in, one prompt a model can act on out: the role, the context, the constraints and the format, plus what was added. |
-| [SOLUTION](endpoints/solution.md) | 3 | A task in, a solution out, as a pipeline of three steps: the task is sharpened, the expertise areas it needs are ranked across the persona registry, and the answer is written in the voice that fits. |
-| [PROMPT VERSIONS](endpoints/prompts.md) | 10 | A prompt is a stored template with a history: every revision is kept in the order it was written, one is marked active, and the active one is what a caller gets when it names no version. |
-| [INDICE SCROLLING](endpoints/scroll.md) | 4 | A whole index read a page at a time. from/size stops at ten thousand documents; a scroll does not, because the cluster holds a cursor and hands out one page per call from a single snapshot. Open it, ask it for pages... |
-| [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) | 9 | With tactical.session.enabled true every /api call needs a Keycloak login, and the key issued for that session is the credential: a browser carries it in an HttpOnly cookie, a client sends it as a bearer token. |
-| [CUSTOM TOOLS](endpoints/tools.md) | 7 | A small registry of named HTTP requests the API can make on its behalf: a method, a url, a few headers and a body, each able to carry a {{placeholder}} a run fills from its args. |
-| [CORES, EXPORT & REPORTS](endpoints/cores.md) | 6 | The vector field can be repaired on an existing core; the export leaves the vector out on purpose. |
-
-## Every endpoint at a glance
-
-| Method | Path | Area |
-| --- | --- | --- |
-| GET | `/` | [INSTALLATION](endpoints/install.md) |
-| GET | `/chat` | [INSTALLATION](endpoints/install.md) |
-| GET | `/api/health` | [INSTALLATION](endpoints/install.md) |
-| GET | `/api/models` | [INSTALLATION](endpoints/install.md) |
-| GET | `/api/help` | [INSTALLATION](endpoints/install.md) |
-| GET | `/api/keys` | [API KEYS](endpoints/keys.md) |
-| POST | `/api/keys` | [API KEYS](endpoints/keys.md) |
-| DELETE | `/api/keys/{id}` | [API KEYS](endpoints/keys.md) |
-| GET | `/api/llm/endpoints` | [LLM ENDPOINTS](endpoints/llm.md) |
-| POST | `/api/llm/endpoints` | [LLM ENDPOINTS](endpoints/llm.md) |
-| GET | `/api/llm/usage` | [LLM ENDPOINTS](endpoints/llm.md) |
-| GET | `/api/llm/fastest` | [LLM ENDPOINTS](endpoints/llm.md) |
-| GET | `/api/telemetry` | [LLM ENDPOINTS](endpoints/llm.md) |
-| WS | `/ws/telemetry` | [LLM ENDPOINTS](endpoints/llm.md) |
-| POST | `/api/llm/endpoints/{id}/activate` | [LLM ENDPOINTS](endpoints/llm.md) |
-| DELETE | `/api/llm/endpoints/{id}` | [LLM ENDPOINTS](endpoints/llm.md) |
-| POST | `/api/llm/route` | [LLM ENDPOINTS](endpoints/llm.md) |
-| POST | `/api/llm/speed-test` | [LLM ENDPOINTS](endpoints/llm.md) |
-| POST | `/api/llm/embeddings/benchmark` | [LLM ENDPOINTS](endpoints/llm.md) |
-| GET | `/api/pipeline` | [PIPELINES](endpoints/pipeline.md) |
-| GET | `/api/pipeline/components` | [PIPELINES](endpoints/pipeline.md) |
-| POST | `/api/pipeline/seed` | [PIPELINES](endpoints/pipeline.md) |
-| GET | `/api/pipeline/{id}` | [PIPELINES](endpoints/pipeline.md) |
-| POST | `/api/pipeline` | [PIPELINES](endpoints/pipeline.md) |
-| PUT | `/api/pipeline/{id}` | [PIPELINES](endpoints/pipeline.md) |
-| POST | `/api/pipeline/{id}/steps` | [PIPELINES](endpoints/pipeline.md) |
-| DELETE | `/api/pipeline/{id}/steps/{stepId}` | [PIPELINES](endpoints/pipeline.md) |
-| POST | `/api/pipeline/{id}/run` | [PIPELINES](endpoints/pipeline.md) |
-| POST | `/api/pipeline/{id}/schedule` | [PIPELINES](endpoints/pipeline.md) |
-| DELETE | `/api/pipeline/{id}/schedule` | [PIPELINES](endpoints/pipeline.md) |
-| GET | `/api/pipeline/{id}/runs` | [PIPELINES](endpoints/pipeline.md) |
-| GET | `/api/pipeline/runs` | [PIPELINES](endpoints/pipeline.md) |
-| DELETE | `/api/pipeline/{id}` | [PIPELINES](endpoints/pipeline.md) |
-| POST | `/api/ingest/http` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/http?stream=true` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file?dryRun=true` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file?include=…&idField=…` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file?append=true` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file (piped body)` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file?embed=…&densevector=…` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file?array=…` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/file (own mapping)` | [FILE INGESTION](endpoints/ingest.md) |
-| GET | `/api/ingest/imports` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest (relevance pass)` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/jobs` | [FILE INGESTION](endpoints/ingest.md) |
-| GET | `/api/ingest/jobs` | [FILE INGESTION](endpoints/ingest.md) |
-| GET | `/api/ingest/jobs/{id}` | [FILE INGESTION](endpoints/ingest.md) |
-| DELETE | `/api/ingest/jobs/{id}` | [FILE INGESTION](endpoints/ingest.md) |
-| GET | `/api/ingest/log` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/samples/import` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/samples/import-quotes` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/s3` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/s3?stream=true` | [FILE INGESTION](endpoints/ingest.md) |
-| GET | `/api/ingest/s3/profiles` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/ingest/s3/profiles` | [FILE INGESTION](endpoints/ingest.md) |
-| DELETE | `/api/ingest/s3/profiles/{id}` | [FILE INGESTION](endpoints/ingest.md) |
-| POST | `/api/search` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search (knn)` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search (hybrid)` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search/tags` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search/summary` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search/keywords` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search/questions` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search/gaps` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/search/inventory` | [SEARCH & INSIGHT](endpoints/search.md) |
-| POST | `/api/rag/synthesize` | [RAG](endpoints/rag.md) |
-| POST | `/api/rag/chat` | [RAG](endpoints/rag.md) |
-| POST | `/api/queue` | [QUEUES](endpoints/queue.md) |
-| GET | `/api/queue` | [QUEUES](endpoints/queue.md) |
-| GET | `/api/queue/{id}` | [QUEUES](endpoints/queue.md) |
-| POST | `/api/queue/{id}/run` | [QUEUES](endpoints/queue.md) |
-| GET | `/api/queue/{id}/runs` | [QUEUES](endpoints/queue.md) |
-| DELETE | `/api/queue/{id}` | [QUEUES](endpoints/queue.md) |
-| POST | `/api/personas` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/chat` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/chat/stream` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/chat/conversation` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/chat/conversation (explicit persona)` | [CHAT & PERSONAS](endpoints/chat.md) |
-| GET | `/api/chat/conversation` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/chat/conversation (multi-turn, persona Marine Biologist)` | [CHAT & PERSONAS](endpoints/chat.md) |
-| GET | `/api/chat/conversation/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/chat/conversation/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
-| DELETE | `/api/chat/conversation/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/personas/import` | [CHAT & PERSONAS](endpoints/chat.md) |
-| GET | `/api/personas` | [CHAT & PERSONAS](endpoints/chat.md) |
-| GET | `/api/personas/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
-| DELETE | `/api/personas/{id}` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/personas/route` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/network/chat` | [CHAT & PERSONAS](endpoints/chat.md) |
-| POST | `/api/network/chat` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (host)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (vital list)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (pass rules)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (document references)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (a tool on one subtask)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (a long request)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (continued)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (win-win projects)` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/chat (categories and goals)` | [PERSONA NETWORK](endpoints/network.md) |
-| GET | `/api/projects` | [PERSONA NETWORK](endpoints/network.md) |
-| GET | `/api/projects/{id}` | [PERSONA NETWORK](endpoints/network.md) |
-| GET | `/api/network/state/{conversation}` | [PERSONA NETWORK](endpoints/network.md) |
-| GET | `/api/network/log` | [PERSONA NETWORK](endpoints/network.md) |
-| GET | `/api/network/genomes` | [PERSONA NETWORK](endpoints/network.md) |
-| POST | `/api/network/ideas` | [IDEA PIPELINE](endpoints/ideas.md) |
-| POST | `/api/network/ideas (a rerun is a new version)` | [IDEA PIPELINE](endpoints/ideas.md) |
-| POST | `/api/network/ideas (resume a run)` | [IDEA PIPELINE](endpoints/ideas.md) |
-| POST | `/api/network/ideas/search` | [IDEA PIPELINE](endpoints/ideas.md) |
-| POST | `/api/network/ideas/search (es-cli)` | [IDEA PIPELINE](endpoints/ideas.md) |
-| POST | `/api/network/ideas/expand` | [IDEA PIPELINE](endpoints/ideas.md) |
-| POST | `/api/network/ideas/expand (named ideas)` | [IDEA PIPELINE](endpoints/ideas.md) |
-| GET | `/api/network/ideas` | [IDEA PIPELINE](endpoints/ideas.md) |
-| GET | `/api/network/ideas/versions` | [IDEA PIPELINE](endpoints/ideas.md) |
-| GET | `/api/network/ideas/{id}` | [IDEA PIPELINE](endpoints/ideas.md) |
-| GET | `/api/network/genomes` | [GENETIC SELECTION](endpoints/evolve.md) |
-| GET | `/api/network/genomes (one pool)` | [GENETIC SELECTION](endpoints/evolve.md) |
-| GET | `/api/text/modes` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (correct)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (translate)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (improve)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (variation)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (correct, bias)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (correct, consistency)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (translate, transcreation)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (improve, seo)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (variation, audience)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (variation, hooks)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| POST | `/api/text/transform (variation, format)` | [TEXT TRANSFORMS](endpoints/text.md) |
-| GET | `/api/prompt/styles` | [PROMPT ENHANCEMENT](endpoints/prompt.md) |
-| POST | `/api/prompt/enhance` | [PROMPT ENHANCEMENT](endpoints/prompt.md) |
-| POST | `/api/prompt/enhance (detailed)` | [PROMPT ENHANCEMENT](endpoints/prompt.md) |
-| POST | `/api/prompt/enhance (concise)` | [PROMPT ENHANCEMENT](endpoints/prompt.md) |
-| POST | `/api/prompt/expand` | [PROMPT ENHANCEMENT](endpoints/prompt.md) |
-| POST | `/api/solution` | [SOLUTION](endpoints/solution.md) |
-| POST | `/api/solution (detailed)` | [SOLUTION](endpoints/solution.md) |
-| POST | `/api/solution (style, not translation)` | [SOLUTION](endpoints/solution.md) |
-| POST | `/api/prompts` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| POST | `/api/prompts/{id}/versions` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| GET | `/api/prompts/{id}/versions` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| GET | `/api/prompts/{id}/versions/{version}` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| GET | `/api/prompts/{id}/active` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| POST | `/api/prompts/{id}/activate` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| PUT | `/api/prompts/{id}` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| GET | `/api/prompts` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| GET | `/api/prompts/{id}` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| DELETE | `/api/prompts/{id}` | [PROMPT VERSIONS](endpoints/prompts.md) |
-| POST | `/api/scroll` | [INDICE SCROLLING](endpoints/scroll.md) |
-| POST | `/api/scroll (query)` | [INDICE SCROLLING](endpoints/scroll.md) |
-| POST | `/api/scroll/next` | [INDICE SCROLLING](endpoints/scroll.md) |
-| POST | `/api/scroll/clear` | [INDICE SCROLLING](endpoints/scroll.md) |
-| GET | `/api/session/login` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| GET | `/api/session/callback` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| GET | `/api/session/status` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| POST | `/api/session/logout` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| POST | `/api/session/key/rotate` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| GET | `/api/session/sessions` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| DELETE | `/api/session/sessions/{id}` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| GET | `/api/session/audit` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| GET | `/internal/session/validate` | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) |
-| GET | `/api/tools` | [CUSTOM TOOLS](endpoints/tools.md) |
-| GET | `/api/tools/{id}` | [CUSTOM TOOLS](endpoints/tools.md) |
-| POST | `/api/tools` | [CUSTOM TOOLS](endpoints/tools.md) |
-| POST | `/api/tools/{id}/run` | [CUSTOM TOOLS](endpoints/tools.md) |
-| POST | `/api/tools/service-health/run` | [CUSTOM TOOLS](endpoints/tools.md) |
-| POST | `/api/tools/es-cli/run` | [CUSTOM TOOLS](endpoints/tools.md) |
-| DELETE | `/api/tools/{id}` | [CUSTOM TOOLS](endpoints/tools.md) |
-| GET | `/api/cores` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
-| GET | `/api/cores/verify/mapping` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
-| POST | `/api/cores/verify/mapping` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
-| GET | `/api/export/cores/verify` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
-| GET | `/api/reports/overview` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
-| DELETE | `/api/cores/knowledge_core_verify` | [CORES, EXPORT & REPORTS](endpoints/cores.md) |
-
-Back to the [project README](../README.md).
+Zurück zur [Projekt-Übersicht](../README.md).
