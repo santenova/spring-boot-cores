@@ -158,6 +158,9 @@ ask() { # ask <label> <method> <path> [json]
   fi
   ASK_CODE="${out%% *}"
   ASK_SECS="${out##* }"
+  # A dot, whatever the machine's locale writes for a decimal: curl follows the locale, and every
+  # printf and comparison after this expects one form.
+  ASK_SECS="${ASK_SECS//,/.}"
 }
 
 holds() { grep -qF -- "$1" "$TMP/answer.out" 2>/dev/null; }
@@ -172,7 +175,9 @@ expect() {
     return
   fi
   if [ "$needle" = "-" ] || holds "$needle"; then
-    ok "$label" "$what ($(paint_time "$(printf '%.2f' "$ASK_SECS")s"))"
+    # LC_ALL=C on the format itself: under a locale that writes 7,81 the C-locale printf would
+    # refuse the dot bash already holds, and the line would print an error instead of a time.
+    ok "$label" "$what ($(paint_time "$(LC_ALL=C printf '%.2f' "$ASK_SECS")s"))"
   else
     no "$label" "$what - the answer does not carry $needle: $(digest)"
   fi

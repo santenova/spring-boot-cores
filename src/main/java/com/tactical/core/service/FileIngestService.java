@@ -515,6 +515,13 @@ public class FileIngestService {
             }
             return;
         }
+        // recreate=false on an index that is already there is refused before anything is written:
+        // the answer says what to send instead of leaving Elasticsearch's own wording to be read,
+        // and the status is the one a caller can act on without parsing a message
+        if (!append && !recreate
+                && es.raw("HEAD", "/" + EsClient.enc(index), null).status() == 200) {
+            throw new ApiException(409, "Index " + index + " already exists - send recreate=true to replace it");
+        }
         if (recreate && !append) {
             // A 404 means there was nothing to remove, which is the state asked for anyway
             es.raw("DELETE", "/" + EsClient.enc(index), null);
@@ -527,7 +534,7 @@ public class FileIngestService {
             return;
         }
         String reason = EsClient.reason(response.body());
-        if (reason.contains("resource_already_exists")) {
+        if (reason.contains("already exists") || reason.contains("resource_already_exists")) {
             throw new ApiException(409, "Index " + index + " already exists - send recreate=true to replace it");
         }
         throw new ApiException(response.status(), "Could not create " + index + ": " + reason);

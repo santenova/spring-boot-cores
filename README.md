@@ -13,7 +13,10 @@ whole stack runs in Docker Compose behind nginx, with Keycloak and two tool cont
 | http://localhost:8080/swagger-ui.html | the API as Swagger UI: every operation with its parameters and a TRY IT OUT button |
 | http://localhost:8080/api/help?format=text | every call of this page as a copy-paste curl sheet |
 | https://localhost/ | the same API behind nginx, where a session is required |
+| docs/README.md | the documentation menu: one link per area, and the reference in one file |
+| docs/architecture.md | the architecture diagrams: the stack, search and ingest, routing, the tools, the overlays, the session gateway, the network, ideas and pipelines |
 | docs/endpoints/*.md | the API reference, one file per area |
+| docs/endpoints/full-api-reference.md | every call, the conventions and the at-a-glance table in one file |
 
 ## Menu
 
@@ -21,7 +24,7 @@ Four ways in: bring it up, understand it, call it, keep it running.
 
 | Start here | Understand it | Call it | Operate it |
 | --- | --- | --- | --- |
-| [Quick start](#quick-start)<br/>[Requirements](#requirements)<br/>[Build and run](#build-and-run)<br/>[The Gradle build chain](#the-gradle-build-chain)<br/>[Docker Compose](#docker-compose)<br/>[Configuration](#configuration) | [System architecture](#system-architecture)<br/>[Key concepts](#key-concepts)<br/>[Key features](#key-features)<br/>[Project structure](#project-structure) | [API](#api)<br/>[Recipes](#recipes)<br/>[Pipelines](#pipelines)<br/>[Tool containers over HTTP](#tool-containers-over-http)<br/>[Seed the network](#seed-the-network) | [Scripts](#scripts)<br/>[Verify](#verify)<br/>[Sample data](#sample-data)<br/>[Posting a file](#posting-a-file)<br/>[Troubleshooting](#troubleshooting) |
+| [Quick start](#quick-start)<br/>[Requirements](#requirements)<br/>[Build and run](#build-and-run)<br/>[The Gradle build chain](#the-gradle-build-chain)<br/>[Docker Compose](#docker-compose)<br/>[Configuration](#configuration) | [System architecture](#system-architecture)<br/>[Key concepts](#key-concepts)<br/>[Key features](#key-features)<br/>[Project structure](#project-structure)<br/>[Architecture diagrams](docs/architecture.md) | [API](#api)<br/>[Recipes](#recipes)<br/>[Pipelines](#pipelines)<br/>[Tool containers over HTTP](#tool-containers-over-http)<br/>[Seed the network](#seed-the-network) | [Scripts](#scripts)<br/>[Verify](#verify)<br/>[Sample data](#sample-data)<br/>[Posting a file](#posting-a-file)<br/>[Troubleshooting](#troubleshooting) |
 
 ## System architecture
 
@@ -79,6 +82,10 @@ graph TB
     Think --> Ollama
     Think --> ES
 ```
+
+The same diagram and eight more - search and ingest, routing and telemetry, the tool containers, the
+overlays, the session gateway, the network, ideas and the pipelines - are in
+[docs/architecture.md](docs/architecture.md), each with the table that carries the detail.
 
 **One call, end to end.** A request reaches nginx, which asks Keycloak whether the session is still
 valid and proxies on. In the service the API key filter admits the key and limits it per minute, the
@@ -310,19 +317,23 @@ the sources stay at the root, and one .env at the root overrides any value below
 | think | - | the prompt-driven thinking CLI in docker/think, run with docker compose exec (profile cli) |
 | think-http | 127.0.0.1:8091 | the same CLI behind POST /run, for the tool registry |
 
-    ./start.sh                  # the development stack
+    ./start.sh --up             # the development stack
     ./start.sh --auth           # with the session gateway on
     ./start.sh --gpu --auth     # a card for Ollama, and the gateway
     ./start.sh --build --prod   # rebuilt, in the production shape
     ./start.sh --logs app       # follow one service
     ./start.sh --stop           # down, the volumes kept
+    ./start.sh --scripts        # the scripts of scripts/, one line each
+    ./start.sh --run verify     # one of them, its own arguments passed through
+
+With no argument at all start.sh prints that menu instead of starting anything.
 
 | Overlay | Changes | Use it for |
 | --- | --- | --- |
 | docker/docker-compose.lan.yml | publishes Ollama on 0.0.0.0:11434 | another device on the network |
 | docker/docker-compose.prod.yml | unpublishes the two wrappers and turns the gateway on | a deployment |
 | docker/docker-compose.auth.yml | SESSION_ENABLED=true, SESSION_MODE from the shell | a session spent on login, sessions or the trail |
-| docker/docker-compose.gpu.yml | hands the NVIDIA card to Ollama | a GPU host, Linux or WSL2 |
+| docker/docker-compose.gpu.yml | hands the NVIDIA card to Ollama; needs the NVIDIA Container Toolkit beside the driver | a GPU host, Linux or WSL2 |
 
 The stack's Ollama has no host port, so it runs beside the Ollama installed on this machine without
 a collision: the app calls the container by service name, and 11434 on the host still belongs to the
@@ -351,16 +362,52 @@ Keycloak is in the stack already; the gateway is one overlay away.
 
 SESSION_MODE=enforce refuses a call without a session; observe lets every call through and writes
 it to the trail with whatever identity it presented. The seeded test user is printed by the seed
-script. Switching back is ./start.sh without --auth.
+script. Switching back is ./start.sh --up without --auth.
 
 ### A slow model in the container
 
 A container runs the model on the CPU unless it is given a card, and Docker Desktop on macOS cannot
 give it one. Two ways out:
 
-    ./start.sh --gpu                            # Linux or WSL2 with the NVIDIA driver
+    ./start.sh --gpu                            # Linux or WSL2 with the driver and the toolkit
     # or point the app at the Ollama installed on this machine:
-    OLLAMA_HOST_URL=http://host.docker.internal:11434/v1 LLM_ACTIVE=ollama-host ./start.sh
+    OLLAMA_HOST_URL=http://host.docker.internal:11434/v1 LLM_ACTIVE=ollama-host ./start.sh --up
+
+The card needs two things, and the driver is only the first: Docker reaches it through the NVIDIA
+Container Toolkit, and without the toolkit `./start.sh --gpu` cannot pass it on. start.sh checks for
+it and, when it is missing, prints the install lines and starts the stack on the CPU instead of
+failing. Installing it on a Debian or Ubuntu host:
+
+    curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+      | sudo gpg --dearmour -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+    curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+      | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+      | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+    sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+    sudo nvidia-ctk runtime configure --runtime=docker
+    sudo systemctl restart docker
+
+    # Fedora, RHEL
+    sudo dnf install -y nvidia-container-toolkit
+    sudo nvidia-ctk runtime configure --runtime=docker
+    sudo systemctl restart docker
+
+A daemon that hands devices over through CDI needs one more thing: a spec describing this machine's
+card. Without it the run answers `failed to discover GPU vendor from CDI: no known GPU vendor found`,
+which is the toolkit installed and nothing generated yet:
+
+    sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+    nvidia-ctk cdi list          # has to name nvidia.com/gpu=0
+    sudo systemctl restart docker
+
+Then check the whole road, which has to print the card:
+
+    docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi
+    ./start.sh --gpu
+    docker compose -f docker/docker-compose.yml exec ollama nvidia-smi
+
+On Windows every one of those runs inside WSL2, with Docker Desktop's WSL integration on; macOS
+cannot pass a card through at all.
 
 ## Configuration
 
@@ -406,7 +453,9 @@ The full list, with a comment each, is .env.example.
         think/                        the thinking CLI: src/thinking.ts, prompts, image and wrapper
       scripts/                        the shell tools, one per table row below
       sample-data/                    documents.ndjson, quotes.csv, personas-export.json, wikipedia/
-      docs/                           README.md and endpoints/*.md: the API reference in Markdown
+      docs/                           README.md is the menu; architecture.md the diagrams;
+                                      endpoints/*.md the reference, one file per area, and
+                                      endpoints/full-api-reference.md all of it at once
       postman/                        every endpoint as an importable collection
       src/main/resources/application.yml
       src/main/java/com/tactical/core/
@@ -440,6 +489,11 @@ The full list, with a comment each, is .env.example.
 
 Each one is self-contained: any of them runs on its own against a service that is already up.
 
+They are also reachable through start.sh, which lists what scripts/ holds and runs one for you with
+its arguments passed through: `./start.sh --scripts` prints the list, `./start.sh --run verify` runs
+`scripts/verify.sh`, and `./start.sh` alone prints the menu. A script dropped into scripts/ appears
+there without an edit.
+
 ## Verify
 
     scripts/verify.sh                                  # http://localhost:8080, core "verify"
@@ -461,6 +515,17 @@ speed - green at or under VERIFY_FAST seconds, red at or over VERIFY_SLOW, yello
 so the slow calls stand out from the fast ones. Piped it prints plain, and VERIFY_COLOR=0 or 1
 decides either way. The run opens with the configuration it uses (host, core, index, query, the three
 timeouts, the session, the colour), so a run aimed at the wrong cluster says so on its first lines.
+Every section then repeats one anchor line - the LLM host, the chat and embedding models, the
+Elasticsearch host, and the device the model runs on.
+
+That device is asked of the host rather than guessed from the hardware: Ollama reports the share of
+each loaded model that sits in VRAM, so the line reads `GPU (100% in VRAM)`, `GPU (48% in VRAM)` or
+`CPU (all in RAM)`. A card outside a container proves nothing about the card inside it, so a host
+without the NVIDIA Container Toolkit reports CPU even when nvidia-smi answers on the machine. When
+the active endpoint is the stack's own Ollama, which publishes no host port, it is asked inside its
+container instead. Nothing is loaded before the first model call, so the line is read again at each
+section until the host answers; until then it reads `not loaded yet`.
+
 The two CLI verification scripts print the same way, over the road, index, wrapper and timeouts they
 run with.
 
@@ -489,8 +554,9 @@ the network indices, and the dashboard panel that lists them, have something to 
 ## API
 
 The service documents itself: GET / is the whole catalog with a TEST link per row, GET /api/help
-answers it as JSON, GET /api/help?format=text as a curl sheet, and docs/endpoints/*.md carries the
-same reference in the project.
+answers it as JSON, GET /api/help?format=text as a curl sheet, and the same reference is in the
+project as Markdown: docs/README.md is the menu, docs/endpoints/<area>.md one file per area, and
+docs/endpoints/full-api-reference.md every call in one file.
 
 | Area | Paths |
 | --- | --- |
@@ -804,6 +870,10 @@ A JSON body with no array answers 400, and every import lands in GET /api/ingest
 | "Query vector is 768d but the cores store 384d" | the embedding model changed | delete the core and ingest it again |
 | "The model host returned no vector" | the embedding model is not pulled | ollama pull nomic-embed-text |
 | Model calls far slower in the stack | the container runs the model on the CPU | ./start.sh --gpu, or activate the ollama-host endpoint |
+| "could not select device driver "nvidia" with capabilities: [[gpu]]" | the driver is installed, but the NVIDIA Container Toolkit that Docker talks to is not, so the daemon has no nvidia runtime | install nvidia-container-toolkit, run sudo nvidia-ctk runtime configure --runtime=docker, then sudo systemctl restart docker; the check is docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi |
+| --gpu prints the toolkit lines and starts on the CPU | start.sh found no nvidia runtime, so it left the overlay out rather than failing | install the toolkit as above; nothing else in the stack changes |
+| "failed to discover GPU vendor from CDI: no known GPU vendor found" | the toolkit is installed and the daemon resolves devices through CDI, but no NVIDIA spec describing this card was generated | sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml, then sudo systemctl restart docker; nvidia-ctk cdi list has to name nvidia.com/gpu=0 |
+| verify.sh reports "device CPU" although the card is installed | the card went to the ollama container, but the active endpoint is the Ollama on this machine - two different processes | activate the endpoint of the host that has the card, or run the model there; the device line names whichever host is active |
 | 502 naming the Elasticsearch URL | the cluster is unreachable, or ES_USERNAME is empty | check ES_URL and the credentials |
 | Ingest returns 404 | no source indices exist yet | scripts/import-samples.sh |
 | 413 on a file upload | the file is above the multipart limit | raise spring.servlet.multipart.max-file-size |

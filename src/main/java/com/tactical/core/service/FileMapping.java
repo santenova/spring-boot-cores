@@ -101,9 +101,14 @@ public final class FileMapping {
 
     /** A text field that keeps a keyword subfield, so exact match and aggregation still work. */
     private static Map<String, Object> textWithKeyword() {
+        // Both maps are ordered: an unordered one writes type and ignore_above in whatever order
+        // the JVM happens to iterate, and a mapping whose keys move is a mapping nobody can match
+        Map<String, Object> keyword = new LinkedHashMap<>();
+        keyword.put("type", "keyword");
+        keyword.put("ignore_above", 256);
         Map<String, Object> definition = new LinkedHashMap<>();
         definition.put("type", "text");
-        definition.put("fields", Map.of("keyword", Map.of("type", "keyword", "ignore_above", 256)));
+        definition.put("fields", Map.of("keyword", keyword));
         return definition;
     }
 

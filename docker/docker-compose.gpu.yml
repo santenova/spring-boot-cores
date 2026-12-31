@@ -13,6 +13,22 @@
 # the container. Docker Desktop on macOS cannot pass one through at all, so there the fast path is
 # the Ollama installed on the host itself - the seeded ollama-host endpoint points at it, and the
 # README's performance section shows how to switch to it.
+#
+# The driver alone is not enough. Docker talks to the card through the NVIDIA Container Toolkit, and
+# without it this overlay fails with 'could not select device driver "nvidia" with capabilities:
+# [[gpu]]' even though nvidia-smi answers on the host. start.sh checks for the toolkit and starts on
+# the CPU with the install lines when it is missing; the fix itself is:
+#
+#   sudo apt-get install -y nvidia-container-toolkit   # or: sudo dnf install -y nvidia-container-toolkit
+#   sudo nvidia-ctk runtime configure --runtime=docker
+#   sudo systemctl restart docker
+#   docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi
+#
+# A daemon that resolves devices through CDI instead reports 'failed to discover GPU vendor from
+# CDI: no known GPU vendor found', which means the toolkit is there but no spec describes the card:
+#
+#   sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+#   sudo systemctl restart docker
 services:
   ollama:
     deploy:

@@ -3,7 +3,7 @@
 # and one user, with the role granted to that user. Everything that is already there is left
 # alone, so the script can be run again after a partial run without creating duplicates.
 #
-#   ./start.sh                                     # the stack, Keycloak included
+#   ./start.sh --up                                # the stack, Keycloak included
 #   scripts/keycloak-seed.sh                       # realm tactical, client tactical-api
 #   scripts/keycloak-seed.sh myrealm
 #   KC_ADMIN=admin KC_PASSWORD=admin scripts/keycloak-seed.sh
@@ -46,7 +46,7 @@ say() { printf '\n== %s ==\n' "$*"; }
 did() { printf '  %s\n' "$*"; }
 
 if ! "${COMPOSE[@]}" ps --status running --services | grep -qx keycloak; then
-  printf 'keycloak is not running: ./start.sh, or docker compose -f docker/docker-compose.yml up -d keycloak\n' >&2
+  printf 'keycloak is not running: ./start.sh --up, or docker compose -f docker/docker-compose.yml up -d keycloak\n' >&2
   exit 1
 fi
 

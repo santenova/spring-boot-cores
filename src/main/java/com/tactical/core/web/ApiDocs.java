@@ -205,8 +205,8 @@ code { color: #00ffcc; word-break: break-word; }
 #tester .hint { margin: 6px 0 0; font-size: 0.7rem; line-height: 1.5; color: rgba(205,255,245,0.6); }
 #tester input#tPath { flex: 1; min-width: 240px; }
 #tester textarea { width: 100%; margin-top: 8px; resize: vertical; }
-#tester button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.75rem; letter-spacing: 2px; padding: 6px 14px; border-radius: 3px; cursor: pointer; }
-#tester button:hover { background: #00ffcc; color: #001010; }
+#tester .line button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.75rem; letter-spacing: 2px; padding: 6px 14px; border-radius: 3px; cursor: pointer; }
+#tester .line button:hover { background: #00ffcc; color: #001010; }
 #tOut { margin: 10px 0 0; padding: 10px; background: rgba(0,0,0,0.5); border: 1px solid rgba(0,255,204,0.12); border-radius: 3px; font-size: 0.75rem; line-height: 1.55; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: rgba(205,255,245,0.9); }
 #lState { font-size: 0.62rem; letter-spacing: 2px; padding: 1px 7px; border-radius: 3px; border: 1px solid rgba(255,107,107,0.5); color: #ff6b6b; }
 #lState.on { border-color: rgba(0,255,204,0.6); color: #00ffcc; box-shadow: 0 0 8px rgba(0,255,204,0.35); }
@@ -242,6 +242,19 @@ code { color: #00ffcc; word-break: break-word; }
 #cardsHead button:hover { background: #00ffcc; color: #001010; }
 #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(196px, 1fr)); gap: 10px; }
 #cards.off { display: none; }
+/* Panels: each heading folds its own body, so the index opens on the one being worked on */
+#tabBar { display: flex; align-items: center; gap: 8px; margin: 22px 0 0; }
+#tabBar .label { margin-right: auto; font-size: 0.62rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(0,255,204,0.55); }
+#tabBar button { background: transparent; border: 1px solid rgba(0,255,204,0.45); color: #00ffcc; font-family: inherit; font-size: 0.62rem; letter-spacing: 2px; padding: 3px 9px; border-radius: 3px; cursor: pointer; }
+#tabBar button:hover { background: #00ffcc; color: #001010; }
+.panel { margin: 0; }
+.tabHead { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid rgba(0,255,204,0.2); padding: 8px 0 6px; margin: 18px 0 10px; color: #00ffcc; font-family: inherit; font-size: 0.8rem; letter-spacing: 2px; text-transform: uppercase; cursor: pointer; }
+.tabHead:hover { color: #ffffff; border-bottom-color: rgba(0,255,204,0.5); }
+.tabHead .caret { margin-left: auto; font-size: 0.6rem; letter-spacing: 2px; color: rgba(0,255,204,0.55); }
+.tabHead.closed { color: rgba(0,255,204,0.65); }
+.tabHead.closed .caret { color: #ffd166; }
+.tabBody.off { display: none; }
+#ideas > .tabHead, #tester > .tabHead { margin-top: 0; }
 #drill { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 #drill .chip { border: 1px solid rgba(0,255,204,0.22); border-radius: 3px; padding: 3px 8px; font-size: 0.68rem; line-height: 1.4; color: rgba(205,255,245,0.75); }
 #drill .chip b { color: #00ffcc; letter-spacing: 1px; }
@@ -251,8 +264,8 @@ code { color: #00ffcc; word-break: break-word; }
 #ideas { margin: 24px 0 8px; border: 1px solid rgba(0,255,204,0.25); border-radius: 4px; padding: 14px; background: rgba(0,255,204,0.04); }
 #ideas .line { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 #ideas select { background: #001a1a; border: 1px solid rgba(0,255,204,0.3); color: #00ffcc; font-family: inherit; font-size: 0.78rem; padding: 5px 8px; border-radius: 3px; max-width: 460px; }
-#ideas button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.72rem; letter-spacing: 2px; padding: 4px 12px; border-radius: 3px; cursor: pointer; }
-#ideas button:hover { background: #00ffcc; color: #001010; }
+#ideas .line button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.72rem; letter-spacing: 2px; padding: 4px 12px; border-radius: 3px; cursor: pointer; }
+#ideas .line button:hover { background: #00ffcc; color: #001010; }
 #ideas .hint { margin: 6px 0 10px; font-size: 0.7rem; line-height: 1.5; color: rgba(205,255,245,0.6); }
 #treeScroll { overflow-x: auto; overflow-y: hidden; padding: 4px 0 10px; }
 #tree { position: relative; }
@@ -419,6 +432,51 @@ function applyCards() {
   }
 }
 function toggleCards() { cardsHidden = !cardsHidden; applyCards(); }
+
+// Every panel of the page is a tab: its heading folds the body under it, and which ones are folded is
+// remembered, so an operator can keep the tables shut and open the one area being worked on.
+var TABS_KEY = 'tactical.tabs';
+var closedTabs = {};
+function readTabs() {
+  try {
+    closedTabs = JSON.parse(localStorage.getItem(TABS_KEY) || '{}') || {};
+  } catch (ignore) {
+    closedTabs = {};
+  }
+}
+function saveTabs() {
+  try { localStorage.setItem(TABS_KEY, JSON.stringify(closedTabs)); } catch (ignore) { /* nothing kept */ }
+}
+function paintTab(id) {
+  var body = document.getElementById(id + '-body');
+  var head = document.getElementById(id + '-head');
+  var shut = !!closedTabs[id];
+  if (body) { body.className = shut ? 'tabBody off' : 'tabBody'; }
+  if (head) {
+    head.className = shut ? 'tabHead closed' : 'tabHead';
+    head.setAttribute('aria-expanded', shut ? 'false' : 'true');
+    var caret = head.querySelector('.caret');
+    if (caret) { caret.textContent = shut ? 'OPEN' : 'FOLD'; }
+  }
+}
+function togglePanel(id) { closedTabs[id] = !closedTabs[id]; saveTabs(); paintTab(id); }
+function applyTabs() {
+  for (var id in closedTabs) {
+    if (Object.prototype.hasOwnProperty.call(closedTabs, id)) { paintTab(id); }
+  }
+}
+// OPEN ALL and FOLD ALL walk the headings that are on the page, so a group added to the catalog is
+// picked up without naming it here.
+function allTabs(shut) {
+  var heads = document.querySelectorAll('.tabHead');
+  for (var i = 0; i < heads.length; i += 1) {
+    var id = (heads[i].id || '').replace(/-head$/, '');
+    if (!id) { continue; }
+    closedTabs[id] = shut;
+    paintTab(id);
+  }
+  saveTabs();
+}
 function readCards() {
   try {
     cardsHidden = localStorage.getItem('tactical.cards') === 'hidden';
@@ -824,6 +882,8 @@ function selectTreeNode(node) {
 }
 
 readCards();
+readTabs();
+applyTabs();
 paintLive();
 paintTotals();
 loadGlance();
@@ -856,7 +916,9 @@ loadTree();
                 .append("Live telemetry card at the top of the page puts every completed model call on ")
                 .append("top of its list as it happens, with the running token totals beside it; the ")
                 .append("service cards beside it are secondary and the button above them puts them away ")
-                .append("to save the space, a choice this browser remembers. The ")
+                .append("to save the space, a choice this browser remembers. Every panel below folds: its ")
+                .append("heading closes the body under it, FOLD ALL and OPEN ALL do the lot, and the ")
+                .append("browser remembers which ones are shut. The ")
                 .append("Idea family tree draws every run of a prompt as one node and its refinements as ")
                 .append("the next generation along, so how the generations relate is one look away. ")
                 .append("<a href=\"/chat\">/chat</a> is the chat page: pick a host, then talk to it. ")
@@ -901,7 +963,13 @@ loadTree();
                 .append("<span class=\"sub wrap\" id=\"gHealthSub\">reading health...</span></div>")
                 .append("</div></div>")
                 .append("</section>")
-                .append("<section id=\"tester\"><h2>Try a request</h2>")
+                .append("<div id=\"tabBar\"><span class=\"label\">Panels - fold the ones you are not using</span>")
+                .append("<button onclick=\"allTabs(false)\">OPEN ALL</button>")
+                .append("<button onclick=\"allTabs(true)\">FOLD ALL</button></div>")
+                .append("<section id=\"tester\" class=\"panel\"><button class=\"tabHead\" id=\"tester-head\" ")
+                .append("onclick=\"togglePanel('tester')\">Try a request")
+                .append("<span class=\"caret\">FOLD</span></button>")
+                .append("<div class=\"tabBody\" id=\"tester-body\">")
                 .append("<div class=\"line\"><select id=\"tMethod\"><option>GET</option><option>POST</option>")
                 .append("<option>PUT</option><option>DELETE</option><option>WS</option></select>")
                 .append("<input id=\"tPath\" value=\"/api/health\">")
@@ -911,8 +979,11 @@ loadTree();
                 .append("query string such as limit=5. A GET, DELETE or WS call puts them in the address ")
                 .append("as query parameters; a POST or PUT sends the object as the JSON body.</p>")
                 .append("<pre id=\"tOut\">Pick TEST on any row, edit the body, then SEND.</pre>")
-                .append("</section>")
-                .append("<section id=\"ideas\"><h2>Idea family tree</h2>")
+                .append("</div></section>")
+                .append("<section id=\"ideas\" class=\"panel\"><button class=\"tabHead\" id=\"ideas-head\" ")
+                .append("onclick=\"togglePanel('ideas')\">Idea family tree")
+                .append("<span class=\"caret\">FOLD</span></button>")
+                .append("<div class=\"tabBody\" id=\"ideas-body\">")
                 .append("<div class=\"line\"><select id=\"treePrompt\" onchange=\"drawTree(this.value)\">")
                 .append("<option value=\"\">reading the idea runs...</option></select>")
                 .append("<button onclick=\"loadTree()\">REFRESH</button>")
@@ -925,7 +996,7 @@ loadTree();
                 .append("answer it draws from.</p>")
                 .append("<div id=\"treeScroll\"><div id=\"tree\"></div></div>")
                 .append("<div id=\"treeDetail\" class=\"meta\">Pick a node.</div>")
-                .append("</section>");
+                .append("</div></section>");
 
         boolean open = false;
         for (String raw : CATALOG.split("\n")) {
@@ -935,9 +1006,15 @@ loadTree();
             }
             if (line.startsWith("## ")) {
                 if (open) {
-                    html.append("</tbody></table>");
+                    html.append("</tbody></table></div></section>");
                 }
-                html.append("<h2>").append(escape(line.substring(3))).append("</h2>")
+                // Every group is a panel of its own, so one area can be folded while another is read
+                String name = line.substring(3).trim();
+                String id = "sec-" + slug(name);
+                html.append("<section class=\"panel\"><button class=\"tabHead\" id=\"").append(id)
+                        .append("-head\" onclick=\"togglePanel('").append(id).append("')\">")
+                        .append(escape(name)).append("<span class=\"caret\">FOLD</span></button>")
+                        .append("<div class=\"tabBody\" id=\"").append(id).append("-body\">")
                         .append("<table><thead><tr><th>Method</th><th>Path</th><th>What it does</th>")
                         .append("<th>Test</th></tr></thead><tbody>");
                 open = true;
@@ -968,7 +1045,7 @@ loadTree();
                     .append("</td></tr>");
         }
         if (open) {
-            html.append("</tbody></table>");
+            html.append("</tbody></table></div></section>");
         }
         html.append(SCRIPT).append("</main></body></html>");
         return html.toString();
@@ -977,5 +1054,19 @@ loadTree();
     /** Text as HTML: the three characters that would otherwise be read as markup. */
     private static String escape(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /** A section name as an id: lowercase letters, digits and single dashes, so a panel can be named. */
+    private static String slug(String name) {
+        StringBuilder out = new StringBuilder(name.length());
+        for (char letter : name.toLowerCase().toCharArray()) {
+            if (Character.isLetterOrDigit(letter)) {
+                out.append(letter);
+            } else if (out.length() > 0 && out.charAt(out.length() - 1) != '-') {
+                out.append('-');
+            }
+        }
+        String text = out.toString();
+        return text.endsWith("-") ? text.substring(0, text.length() - 1) : text;
     }
 }

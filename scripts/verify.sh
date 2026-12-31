@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# End-to-end verification of a running tactical-core: installation, personas imported and
-# defined inline, chat with and without a persona, the four text transforms, one prompt
-# rewritten, ingest, the three search modes, tag
-# navigation, RAG synthesis, then the background ingest job with its cancel, both export
-# formats, the overview report, every file in sample-data posted to the file ingest, and one
-# RAG chat turn. The last section runs the two tool containers: the schema-aware es-cli and the
-# thinking CLI, each through the HTTP wrapper the tool registry calls, a real run per container
-# and the flags each wrapper refuses.
+# End-to-end verification of a running tactical-core: installation, personas, chat, the text
+# transforms, prompts, ingest with and without the relevance pass, the three search modes, tag
+# navigation, RAG, the background job, both exports, the report, every file in sample-data, the
+# persona network with its manifests and tools, and the two tool containers behind their HTTP
+# wrappers - a real run per container and the flags each one refuses.
 #
 #   scripts/verify.sh                                  # http://localhost:8080, core "verify"
 #   scripts/verify.sh http://host:8080 mycore
@@ -17,18 +14,13 @@
 #   VERIFY_COLOR=0 scripts/verify.sh                   # no colour, for a log or a CI annotation
 #   VERIFY_FAST=2 VERIFY_SLOW=20 scripts/verify.sh     # what counts as fast and slow, 1s and 5s
 #
-# The network section of this run is the same set of example turns scripts/seed-network.sh runs on
-# its own, so a slow or failing turn can be read there without the rest of the run.
-#
-# Every check prints PASS or FAIL with its HTTP status, the time the request took and a one-line
-# digest of the answer it got back; a failure echoes the cluster's own error message underneath.
-# On a terminal it is coloured: PASS green, FAIL red, SKIP yellow, and each timing by its own speed
-# - green at or under VERIFY_FAST seconds, red at or over VERIFY_SLOW, yellow between the two - so
-# the slow calls of a run stand out from the fast ones. Piped it prints plain. The run opens with
-# the configuration it uses: host, core, index, query, the three timeouts, the session and the colour.
-# Every section closes with its own tally, and the run ends with a table of the sections, the total
-# time, the request count and the slowest call. The run stops at once when the service does not
-# answer at all. The exit code is the number of failures.
+# The network section is the same example turns scripts/seed-network.sh runs on its own, so a slow
+# or failing turn can be read there without the rest of the run. Every check prints PASS or FAIL
+# with its status, its time and a digest of the answer, and a failure echoes the cluster's own
+# message underneath. On a terminal the run is coloured - PASS green, FAIL red, SKIP yellow, each
+# timing by its own speed - and piped it prints plain. Every section closes with its tally, and the
+# run ends with a table of the sections, the total time, the request count and the slowest call. It
+# stops at once when the service does not answer, and its exit code is the number of failures.
 set -u
 
 BASE="${1:-http://localhost:8080}"
@@ -114,6 +106,7 @@ config() {
   printf '  %stimeouts%s  %ss per request, %ss per network turn, %ss per tool run\n' \
     "$DIM" "$RESET" "$TIMEOUT" "$NETWORK_TIMEOUT" "${VERIFY_CLI_TIMEOUT:-300}"
   printf '  %ssession%s   %s\n' "$DIM" "$RESET" "$session"
+  printf '  %sdevice%s    %s\n' "$DIM" "$RESET" "${DEVICE:-read with the first section}"
   printf '  %scolour%s    %s - fast <= %ss green, slow >= %ss red, VERIFY_COLOR=0 for plain\n' \
     "$DIM" "$RESET" "$( [ "$COLOR" = 1 ] && printf 'on' || printf 'off' )" "$VERIFY_FAST" "$VERIFY_SLOW"
 }
@@ -152,10 +145,13 @@ say() {
   CUR_FAIL=0
   CUR_START=$(date +%s)
   printf '\n%s== %s ==%s\n' "$BOLD$CYAN" "$*" "$RESET"
-  # every section repeats the two hosts and the models, so the whole run stays anchored to them
+  # every section repeats the two hosts, the models and the device, so the whole run stays anchored
+  # to them - and the device is read again here until the host has a model loaded to report on
+  [ -n "$DEVICE" ] || device_read
   if [ -n "${LLM_HOST}${ES_HOST}" ]; then
-    printf '  %shosts  llm %s  |  chat %s  |  embed %s  |  es %s%s\n' \
-      "$DIM" "${LLM_HOST:-?}" "${LLM_MODEL:-?}" "${LLM_EMBED:-?}" "${ES_HOST:-?}" "$RESET"
+    printf '  %shosts  llm %s  |  chat %s  |  embed %s  |  es %s  |  device %s%s\n' \
+      "$DIM" "${LLM_HOST:-?}" "${LLM_MODEL:-?}" "${LLM_EMBED:-?}" "${ES_HOST:-?}" \
+      "${DEVICE:-not loaded yet}" "$RESET"
   fi
 }
 
@@ -385,6 +381,51 @@ hosts_read() {
   read -r LLM_MODEL LLM_EMBED <<< "$(active_models "$TMP/hosts-endpoints.json")"
 }
 
+# Whether the model host answers on a card or on the CPU, read from the host itself: Ollama reports
+# it per loaded model as the share of it that sits in VRAM. It is asked rather than guessed from the
+# hardware, since nvidia-smi answering outside a container says nothing about the card inside it.
+# Nothing is loaded before the first model call, so it is read again until the host answers.
+DEVICE=""
+DEVICE_DOCKER_TRIED=0
+
+ollama_root() { # the host of the active endpoint, without the /v1 suffix
+  local host="${LLM_HOST:-}"
+  host="${host%/}"
+  host="${host%/v1}"
+  # host.docker.internal is the container's name for this machine, and this script is on it
+  printf '%s' "${host//\/\/host.docker.internal:/\/\/127.0.0.1:}"
+}
+
+device_read() {
+  local root ps size vram pct
+  root=$(ollama_root)
+  [ -n "$root" ] || return 0
+  ps=$(curl -sS --max-time 5 "$root/api/ps" 2>/dev/null) || ps=""
+  if [ -z "$ps" ]; then
+    # the stack's own Ollama has no host port, so it is asked inside its container instead: the
+    # PROCESSOR column of its ps reads 100% GPU or 100% CPU. Asked once, never once per section.
+    if [ "$DEVICE_DOCKER_TRIED" = 0 ] && command -v docker >/dev/null 2>&1 && [ -f "$HERE/docker/docker-compose.yml" ]; then
+      DEVICE_DOCKER_TRIED=1; ps=$(docker compose -f "$HERE/docker/docker-compose.yml" exec -T ollama ollama ps 2>/dev/null) || ps=""
+      case "$ps" in
+        *"% GPU"*) DEVICE="GPU (in the ollama container)" ;;
+        *"% CPU"*) DEVICE="CPU (in the ollama container)" ;;
+      esac
+    fi
+    return 0
+  fi
+  size=$(printf '%s' "$ps" | grep -o '"size":[0-9]*' | head -1 | cut -d: -f2)
+  case "$size" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$size" -gt 0 ] || return 0
+  vram=$(printf '%s' "$ps" | grep -o '"size_vram":[0-9]*' | head -1 | cut -d: -f2)
+  case "$vram" in ''|*[!0-9]*) vram=0 ;; esac
+  if [ "$vram" -gt 0 ]; then
+    pct=$(( vram * 100 / size ))
+    DEVICE="GPU ($pct% in VRAM)"
+  else
+    DEVICE="CPU (all in RAM)"
+  fi
+}
+
 config
 say "0  Preflight - does the service answer at all"
 if ! curl -o "$TMP/preflight.out" "$BASE/api/health" >/dev/null; then
@@ -401,7 +442,7 @@ if [ -f "$(dirname "$0")/session.sh" ]; then
 fi
 hosts_read
 
-say "1  Installation - the service, both dependencies, and the LLM endpoint index"
+say "1  Installation - the pages a browser opens"
 # the root a browser opens: the API documentation page, not a JSON envelope
 get home /
 expect home-html "$TMP/home.out" '<!doctype html>' "the root answers with the API documentation page"
@@ -412,6 +453,8 @@ get chat-page /chat
 expect chat-selector "$TMP/chat-page.out" 'id="endpoint"' "the chat page carries the endpoint selector"
 expect chat-model "$TMP/chat-page.out" 'id="model"' "the chat page carries the model selector"
 expect chat-conversation "$TMP/chat-page.out" '/api/chat/conversation' "the chat page stores its turns through the conversation endpoint"
+
+say "1a Health and models - both dependencies, and the hosts the index holds"
 get health /api/health
 expect health-llm-host "$TMP/health.out" '"ollamaHost":"' "health reports the LLM host the service runs on"
 expect health-es-host "$TMP/health.out" '"elasticHost":"' "health reports the Elasticsearch host the service reads"
@@ -423,9 +466,13 @@ expect llm-active "$TMP/llm-endpoints.out" '"active":"ollama-host"' "the this-ma
 # the seed ships exactly one active host: the entry a container reaches, every other host inactive
 expect llm-local-seeded "$TMP/llm-endpoints.out" '"id":"ollama-local"' "the loopback endpoint is in the index, inactive"
 expect llm-host "$TMP/llm-endpoints.out" 'host.docker.internal' "the this-machine Ollama host is in the index, reached at host.docker.internal"
+
+say "1b Endpoint index - define a host, activate one, remove it again"
 post llm-define /api/llm/endpoints '{"id":"local-test","label":"Local test","baseUrl":"http://localhost:11434/v1","chatModel":"llama3:latest","embeddingModel":"nomic-embed-text"}'
 post llm-activate /api/llm/endpoints/ollama-host/activate '{}'
 del llm-delete /api/llm/endpoints/local-test
+
+say "1c Speed and routing - the embedding benchmark, one route, one speed test"
 # every embedding model of the index timed on one probe: the fastest is reported first
 post llm-embed-benchmark /api/llm/embeddings/benchmark '{"runs":1}'
 expect llm-embed-fastest "$TMP/llm-embed-benchmark.out" '"fastest"' "the benchmark reports the fastest embedding model"
@@ -433,7 +480,7 @@ expect llm-embed-fastest "$TMP/llm-embed-benchmark.out" '"fastest"' "the benchma
 post llm-route /api/llm/route '{"prompt":"Answer with the single word: ready","refresh":true,"runs":1}'
 expect llm-route-host "$TMP/llm-route.out" '"endpoint":"' "the answer names the host it came from"
 expect llm-route-ms "$TMP/llm-route.out" '"ms":' "the call was timed"
-expect llm-route-ranking "$TMP/llm-route.out" '"ranking":[' "the ranking the route used comes back with it"
+expect llm-route-ranking "$TMP/llm-route.out" '"ranking":\[' "the ranking the route used comes back with it"
 expect llm-route-fallback "$TMP/llm-route.out" '"fallback":' "the answer says whether a fallback host answered it"
 # the speed test on a named subset: both hosts are pinged, the answer ranks them and names a fastest
 post llm-speed-test /api/llm/speed-test '{"ids":["ollama-host","ollama"],"runs":1}'
@@ -442,6 +489,8 @@ expect llm-speed-table "$TMP/llm-speed-test.out" '"table"' "every ping is report
 expect llm-speed-note "$TMP/llm-speed-test.out" 'never used for the order' "the answer says the order is the probe alone"
 # the ranking is the probe alone: a chat history is reported beside each host, never scored into it
 absent llm-speed-blend "$TMP/llm-speed-test.out" '"basis":"ping+telemetry"' "no host is ranked on its chat history"
+
+say "1d Telemetry and trails - the usage records, the network log, the project index"
 # global telemetry: the usage records as an OpenAI list, and the socket the same records arrive on
 get telemetry /api/telemetry
 expect telemetry-object "$TMP/telemetry.out" '"object":"list"' "the telemetry records come back in the OpenAI list envelope"
@@ -452,17 +501,21 @@ expect network-log-index "$TMP/network-log.out" '"index":"knowledge_network_log"
 # the project manifests: a win-win request is answered with three of them, twenty actions each
 get projects /api/projects
 expect projects-index "$TMP/projects.out" '"index":"knowledge_projects"' "the project index is readable"
+
+say "1e Persona network - the manifests a request writes"
 # one win-win request answered end to end: three manifests, each with its twenty actions
 post_network network-projects /api/network/chat '{"prompt":"list 3 win win situations which could be created to support ocean cleanup, with a 20 point action document each"}'
 expect network-project-count "$TMP/network-projects.out" '"projectCount":3' "the three projects the prompt asked for came back"
 expect network-project-actions "$TMP/network-projects.out" '"actions_count":20' "every project carries the twenty actions the prompt asked for"
-expect network-project-summary "$TMP/network-projects.out" '"projects":[' "the overall summary is the answer, the manifests ride beside it"
+expect network-project-summary "$TMP/network-projects.out" '"projects":\[' "the overall summary is the answer, the manifests ride beside it"
 # the subject of the manifests is part of the request: the categories and goals sent as fields frame
 # every call, and the stored projects carry the set they were written for
 post_network network-categories /api/network/chat '{"prompt":"list 2 win win situations, 5 actions each","categories":["tourism","fisheries"],"goals":["cut plastic intake by half"]}'
 expect network-categories-count "$TMP/network-categories.out" '"projectCount":2' "the two projects the request named came back"
-expect network-categories-set "$TMP/network-categories.out" '"categories":["tourism","fisheries"]' "the projects carry the categories they were written for"
-expect network-categories-goals "$TMP/network-categories.out" '"goals":["cut plastic intake by half"]' "the projects carry the goals they were written for"
+expect network-categories-set "$TMP/network-categories.out" '"categories":\["tourism","fisheries"\]' "the projects carry the categories they were written for"
+expect network-categories-goals "$TMP/network-categories.out" '"goals":\["cut plastic intake by half"\]' "the projects carry the goals they were written for"
+
+say "1f Persona network - a bound tool, a pinned host, the plan behind it"
 # a tool bound to one subtask runs for that step only, and the answer reports the binding
 post_network network-tool /api/network/chat '{"prompt":"Which cores does this service hold?","tools":[{"subtask":"t1","tool":"service-health","args":{}}]}'
 expect network-tool-binding "$TMP/network-tool.out" '"tools":' "the answer reports the tool it bound"
@@ -657,11 +710,16 @@ say "4  Cores - the list the UI shows"
 get cores /api/cores
 
 say "5  Ingest - expand, one search per term, tag, index (no vectors)"
-# The shipped sample documents first, so the wide net finds something on a fresh cluster.
-# Not counted: a cluster that already holds documents needs no samples.
-curl -sS -o "$TMP/samples.out" -X POST "$BASE/api/samples/import" \
-  -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1 || true
-post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false}"
+# The shipped sample documents first, so the wide net finds something on a fresh cluster. Not
+# counted: a cluster that already holds documents needs no samples - but its answer is printed, so
+# a run whose ingest finds no source index says so here instead of failing on the ingest alone.
+code=$(curl -sS -o "$TMP/samples.out" -w '%{http_code}' -X POST "$BASE/api/samples/import" \
+  -H 'Content-Type: application/json' -d '{}')
+printf '  INFO  %-20s %-4s %-8s %s\n' "samples" "$(status "$code")" "$(secs "$code")" \
+  "/api/samples/import (the shipped documents, not counted)"
+# The wide net is bounded here: its default is the whole page, so the cost of this step would
+# otherwise follow whatever the cluster holds and a full cluster would time the step out
+post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false,\"resultLimit\":20}"
 # The optional relevance pass: every expanded term is searched on its own, the merged matches are
 # scored against the query as it was asked, and only what clears the threshold is tagged. The wide
 # net is small here, so the pass costs a handful of model calls instead of the whole page
@@ -939,8 +997,10 @@ expect http-fetch "$TMP/http-stream.out" '"phase":"fetch"' "the stream opened wi
 expect http-done "$TMP/http-stream.out" '"done":true' "the stream closed with the import result"
 expect http-source "$TMP/http-stream.out" '"source":"http"' "the result says where the file came from"
 
-# Both imports above are in the ingest log, with their parameters and their counts
-get ingest-log "/api/ingest/log?limit=10"
+# Both imports above are in the ingest log, with their parameters and their counts. The page is
+# wide on purpose: the core ingest of section 5 is older than every file import since, so a page of
+# ten would leave it out and the check would depend on how many imports this run happened to do
+get ingest-log "/api/ingest/log?limit=200"
 expect log-http "$TMP/ingest-log.out" '"endpoint":"/api/ingest/http"' "the url import was logged"
 expect log-core "$TMP/ingest-log.out" '"endpoint":"/api/ingest"' "the core ingest was logged too"
 expect log-request "$TMP/ingest-log.out" '"request"' "each entry keeps the request it was given"
@@ -1112,12 +1172,14 @@ printf '\n  %s requests, %s%s passed%s, %s%s failed%s\n' "$REQUESTS" \
   "$GREEN" "$pass" "$RESET" \
   "$( [ "$fail" -eq 0 ] && printf '%s' "$GREEN" || printf '%s' "$RED" )" "$fail" "$RESET"
 if [ -s "$TMP/timings" ]; then
-  slowest=$(sort -rn "$TMP/timings" | head -1)
+  # LC_ALL=C on both: under a locale that writes 7,81 the C-locale printf would refuse the dot curl
+  # printed, and sort would rank on the integer part alone.
+  slowest=$(LC_ALL=C sort -rn "$TMP/timings" | head -1)
   printf '  slowest request: %s  %s\n' \
-    "$(paint_time "$(printf '%.2f' "${slowest%% *}")s")" "${slowest#* }"
+    "$(paint_time "$(LC_ALL=C printf '%.2f' "${slowest%% *}")s")" "${slowest#* }"
 fi
 # the two hosts the whole run was made against, and every model the usage log recorded a call for
-printf '  %shosts: llm %s  |  es %s%s\n' "$DIM" "${LLM_HOST:-?}" "${ES_HOST:-?}" "$RESET"
+printf '  %shosts: llm %s  |  es %s  |  device %s%s\n' "$DIM" "${LLM_HOST:-?}" "${ES_HOST:-?}" "${DEVICE:-not loaded yet}" "$RESET"
 curl -sS -o "$TMP/used-models.json" "$BASE/api/llm/usage?limit=1" 2>/dev/null || true
 USED=$(grep -o '"model":"[^"]*"' "$TMP/used-models.json" 2>/dev/null | cut -d'"' -f4 | sort -u | tr '\n' ' ' | sed 's/ *$//')
 [ -n "$USED" ] && printf '  models used: %s\n' "$USED"
