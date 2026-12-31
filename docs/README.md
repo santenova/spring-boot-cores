@@ -1,7 +1,8 @@
 # tactical-core documentation
 
-The [project README](../README.md) covers building, running and operating the service, and
-[architecture.md](architecture.md) draws how the pieces fit. This folder is the API reference: 176
+The [project README](../README.md) covers building, running and operating the service,
+[architecture.md](architecture.md) draws how the pieces fit, and [use-cases.md](use-cases.md) says
+what the service is good for. This folder is the API reference: 176
 calls in 20 areas, one file per area, plus every call in one file. The same catalog
 feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so
 the three can never disagree.
@@ -10,6 +11,8 @@ the three can never disagree.
 
 - [Architecture](architecture.md) - the diagrams: the stack, search and ingest, routing, the tools,
   the overlays, the session gateway, the network, ideas and pipelines
+- [Use cases](use-cases.md) - what the service is good for, the calls that carry each case and what
+  it needs before it ships
 - [Full API reference](endpoints/full-api-reference.md) - every call, the conventions and the
   at-a-glance table in one file
 - [INSTALLATION](endpoints/install.md) - 7 calls

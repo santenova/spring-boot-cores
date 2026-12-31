@@ -15,6 +15,7 @@ whole stack runs in Docker Compose behind nginx, with Keycloak and two tool cont
 | https://localhost/ | the same API behind nginx, where a session is required |
 | docs/README.md | the documentation menu: one link per area, and the reference in one file |
 | docs/architecture.md | the architecture diagrams: the stack, search and ingest, routing, the tools, the overlays, the session gateway, the network, ideas and pipelines |
+| docs/use-cases.md | the business use cases the service fits: who it is for, the job it replaces, the calls that carry it and what each one needs before it ships |
 | docs/endpoints/*.md | the API reference, one file per area |
 | docs/endpoints/full-api-reference.md | every call, the conventions and the at-a-glance table in one file |
 
@@ -24,7 +25,7 @@ Four ways in: bring it up, understand it, call it, keep it running.
 
 | Start here | Understand it | Call it | Operate it |
 | --- | --- | --- | --- |
-| [Quick start](#quick-start)<br/>[Requirements](#requirements)<br/>[Build and run](#build-and-run)<br/>[The Gradle build chain](#the-gradle-build-chain)<br/>[Docker Compose](#docker-compose)<br/>[Configuration](#configuration) | [System architecture](#system-architecture)<br/>[Key concepts](#key-concepts)<br/>[Key features](#key-features)<br/>[Project structure](#project-structure)<br/>[Architecture diagrams](docs/architecture.md) | [API](#api)<br/>[Recipes](#recipes)<br/>[Pipelines](#pipelines)<br/>[Tool containers over HTTP](#tool-containers-over-http)<br/>[Seed the network](#seed-the-network) | [Scripts](#scripts)<br/>[Verify](#verify)<br/>[Sample data](#sample-data)<br/>[Posting a file](#posting-a-file)<br/>[Troubleshooting](#troubleshooting) |
+| [Quick start](#quick-start)<br/>[Requirements](#requirements)<br/>[Build and run](#build-and-run)<br/>[The Gradle build chain](#the-gradle-build-chain)<br/>[Docker Compose](#docker-compose)<br/>[Configuration](#configuration) | [System architecture](#system-architecture)<br/>[Key concepts](#key-concepts)<br/>[Key features](#key-features)<br/>[Project structure](#project-structure)<br/>[Architecture diagrams](docs/architecture.md)<br/>[Use cases](docs/use-cases.md) | [API](#api)<br/>[Recipes](#recipes)<br/>[Pipelines](#pipelines)<br/>[Tool containers over HTTP](#tool-containers-over-http)<br/>[Seed the network](#seed-the-network) | [Scripts](#scripts)<br/>[Verify](#verify)<br/>[Sample data](#sample-data)<br/>[Posting a file](#posting-a-file)<br/>[Troubleshooting](#troubleshooting) |
 
 ## System architecture
 
@@ -454,6 +455,7 @@ The full list, with a comment each, is .env.example.
       scripts/                        the shell tools, one per table row below
       sample-data/                    documents.ndjson, quotes.csv, personas-export.json, wikipedia/
       docs/                           README.md is the menu; architecture.md the diagrams;
+                                      use-cases.md what the service is good for;
                                       endpoints/*.md the reference, one file per area, and
                                       endpoints/full-api-reference.md all of it at once
       postman/                        every endpoint as an importable collection
