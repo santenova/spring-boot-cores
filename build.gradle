@@ -1,0 +1,69 @@
+// The same build as pom.xml, in Gradle. Either tool produces the same bootable jar, so a machine
+// with only one of them installed still builds the project:
+//
+//   gradle build        build/libs/tactical-core-0.1.0.jar
+//   gradle bootRun      the service on :8080
+//   gradle test         the test suite
+//
+// Every entry here has its twin in the pom: the dependencies and their versions, the Java release,
+// the two resource roots, the compiler's parameter names and the executable jar. A change belongs in
+// both files, or the two builds drift apart.
+
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.3.5'
+    id 'io.spring.dependency-management' version '1.1.6'
+}
+
+group = 'com.tactical'
+version = '0.1.0'
+description = 'Knowledge core ingestion, hybrid search and RAG synthesis over OpenAI-compatible Ollama and Elasticsearch'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-websocket'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+
+    // Swagger UI: /swagger-ui.html over the document at /v3/api-docs, drawn from the controllers
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.6.0'
+
+    // IDE metadata for the tactical.* properties; compile time only
+    annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// sample-data sits at the project root, next to this file, and lands in the jar under its own name -
+// that is how classpath:sample-data/personas-export.json resolves. The pom declares the same second
+// resource root with the same target path.
+processResources {
+    from('sample-data') {
+        into 'sample-data'
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // Spring reads parameter names off the bytecode; the pom turns the same flag on
+    options.parameters = true
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+// The jar the pom's spring-boot-maven-plugin writes, under the same name and in the same shape
+tasks.named('bootJar') {
+    archiveFileName = 'tactical-core-0.1.0.jar'
+}
