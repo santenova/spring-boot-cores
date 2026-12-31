@@ -177,7 +177,7 @@ public class PersonaNetwork {
         // the model a network turn asks for, in the order it prefers them: the first one the host
         // serves is used, so a small model answers when the first choice is not pulled
         this.modelPrefs = parseModels(
-                env.getProperty("tactical.network.model", "qwen3:0.6b,llama3:latest"));
+                env.getProperty("tactical.network.model", "llama3:latest,qwen3:0.6b"));
     }
 
     /** A comma separated model list from the configuration, in the order it was written. */

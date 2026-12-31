@@ -25,9 +25,24 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(1)
 public class ApiKeyFilter extends OncePerRequestFilter {
 
-    /** The paths a caller reaches without a key: the two pages, the probe and the live feed. */
+    /**
+     * The paths a caller reaches without a key: the pages, the probe, the live feed and Swagger UI.
+     * A prefix also covers everything below it, which is how the UI loads its own resources and the
+     * document it reads.
+     */
     private static final List<String> OPEN = List.of("/", "/index.html", "/chat", "/favicon.ico",
-            "/error", "/api/health", "/api/help", "/ws/telemetry");
+            "/error", "/api/health", "/api/help", "/ws/telemetry",
+            "/swagger-ui.html", "/swagger-ui", "/v3/api-docs");
+
+    /** Whether the request is one of the open paths, or a resource served below one. */
+    private static boolean open(String path) {
+        for (String prefix : OPEN) {
+            if (path.equals(prefix) || path.startsWith(prefix + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private final ApiKeyService keys;
     private final ObjectMapper mapper;
@@ -41,7 +56,7 @@ public class ApiKeyFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
-        if (!keys.required() || OPEN.contains(request.getRequestURI())) {
+        if (!keys.required() || open(request.getRequestURI())) {
             chain.doFilter(request, response);
             return;
         }

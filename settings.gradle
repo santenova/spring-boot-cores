@@ -1,0 +1,2 @@
+// The name the jar, the image and the Docker Compose service carry, so both builds agree on it.
+rootProject.name = 'tactical-core'

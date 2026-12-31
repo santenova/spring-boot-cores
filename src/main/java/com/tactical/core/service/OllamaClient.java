@@ -117,6 +117,11 @@ public class OllamaClient {
         return endpoints.active().baseUrl().replaceAll("/+$", "");
     }
 
+    /** Base URL of the active endpoint, for the health probe to report. */
+    public String baseUrl() {
+        return base();
+    }
+
     /** Per-request timeout, generous by default because a local model can be slow. */
     private Duration readTimeout() {
         return props.ollama().readTimeout() == null ? Duration.ofSeconds(180) : props.ollama().readTimeout();

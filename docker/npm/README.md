@@ -16,6 +16,30 @@ docker compose -f docker/docker-compose.yml exec -it es-cli sh
 It sits behind the `cli` profile, so `docker compose up` never starts it. Once up it sleeps, and a
 query is one exec rather than a container of its own.
 
+## Two roads
+
+`scripts/es-cli.sh` runs the CLI either in that container or on this machine directly, and picks the
+road itself: the container when docker and `docker/docker-compose.yml` are here, this machine
+otherwise.
+
+| Road | What runs | Needs |
+| --- | --- | --- |
+| `docker` | the `es-cli` container, one exec per command | docker with the compose plugin |
+| `local` | the repository checked out in `.es-cli` and run with `npx tsx` | node, npm and git on the host |
+
+```bash
+scripts/es-cli.sh --where                       # which road it takes
+scripts/es-cli.sh --local -i _all --list-fields # this machine, no container
+scripts/es-cli.sh --docker -i _all --list-fields
+ES_CLI_MODE=local scripts/es-cli.sh --help      # or fix the road for a shell
+```
+
+On the local road the checkout is made once and the dependencies are installed once per
+`package.json`, so a second run starts at the query. `ES_CLI_DIR` points at a checkout you already
+have; `ES_URL` is the cluster, and defaults to `http://localhost:9200` there and to the stack's
+`elasticsearch` in the container. Both roads take the same arguments, and
+`scripts/verify-es-cli.sh --both` proves the pair.
+
 | Build arg | Default | Meaning |
 | --- | --- | --- |
 | ES_CLI_REPO | https://github.com/santenova/schema-aware-elasticsearch-cli.git | the repository to build |

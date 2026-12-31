@@ -18,10 +18,12 @@ public class ApiDocs {
     /** Every endpoint of the service, grouped the way the guide groups them. */
     private static final String CATALOG = """
 ## Installation
-GET|/api/health|Ollama and Elasticsearch reachability, the core count and the persona count
+GET|/api/health|The LLM and Elasticsearch hosts the service talks to, whether each answers, the core count and the persona count
 GET|/api/models|The model ids the active host serves
 GET|/chat|The chat page: an endpoint selector, a model selector over the ids the active host serves, a voice selector, a picker over the stored conversations and a new button, every turn stored by /api/chat/conversation
 GET|/api/help|Every scripted call as JSON: the blocks, each call with its command, its verb and its path; format=text answers the curl sheet
+GET|/swagger-ui.html|The same catalog as Swagger UI, generated from the controllers: every operation with its parameters and a TRY IT OUT button
+GET|/v3/api-docs|The OpenAPI document Swagger UI draws itself from, so another tool can import the same catalog
 GET|/api/telemetry|The newest usage records as an OpenAI-style list, with the totals of the whole log
 WS|/ws/telemetry|Subscribe to the live feed: one telemetry.event per completed model call
 ## LLM endpoints
@@ -206,11 +208,7 @@ code { color: #00ffcc; word-break: break-word; }
 #tester button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.75rem; letter-spacing: 2px; padding: 6px 14px; border-radius: 3px; cursor: pointer; }
 #tester button:hover { background: #00ffcc; color: #001010; }
 #tOut { margin: 10px 0 0; padding: 10px; background: rgba(0,0,0,0.5); border: 1px solid rgba(0,255,204,0.12); border-radius: 3px; font-size: 0.75rem; line-height: 1.55; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: rgba(205,255,245,0.9); }
-#live { margin: 24px 0 8px; border: 1px solid rgba(0,255,204,0.25); border-radius: 4px; padding: 14px; background: rgba(0,255,204,0.04); }
-#live .line { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
-#live button { background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.72rem; letter-spacing: 2px; padding: 4px 12px; border-radius: 3px; cursor: pointer; }
-#live button:hover { background: #00ffcc; color: #001010; }
-#lState { font-size: 0.68rem; letter-spacing: 2px; padding: 2px 8px; border-radius: 3px; border: 1px solid rgba(255,107,107,0.5); color: #ff6b6b; }
+#lState { font-size: 0.62rem; letter-spacing: 2px; padding: 1px 7px; border-radius: 3px; border: 1px solid rgba(255,107,107,0.5); color: #ff6b6b; }
 #lState.on { border-color: rgba(0,255,204,0.6); color: #00ffcc; box-shadow: 0 0 8px rgba(0,255,204,0.35); }
 .meta { color: rgba(205,255,245,0.6); font-size: 0.7rem; letter-spacing: 1px; }
 .events { margin-top: 10px; max-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
@@ -219,7 +217,9 @@ code { color: #00ffcc; word-break: break-word; }
 @keyframes flash { from { background: rgba(0,255,204,0.22); } to { background: rgba(0,0,0,0.35); } }
 .ev .toks { color: #ffd166; }
 .ev .prompt { color: rgba(205,255,245,0.65); font-size: 0.7rem; }
-#glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr)); gap: 10px; margin: 22px 0 4px; }
+#glance { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.6fr); gap: 12px; margin: 22px 0 4px; align-items: start; }
+#glance.solo { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 900px) { #glance { grid-template-columns: minmax(0, 1fr); } }
 .card { border: 1px solid rgba(0,255,204,0.22); border-radius: 4px; padding: 10px 12px; background: rgba(0,255,204,0.04); }
 .card .label { display: block; font-size: 0.62rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(0,255,204,0.6); }
 .card .value { display: block; margin-top: 4px; font-size: 1.05rem; letter-spacing: 1px; color: #00ffcc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -227,6 +227,21 @@ code { color: #00ffcc; word-break: break-word; }
 .card .sub.wrap { white-space: normal; }
 .card button { margin-top: 8px; background: transparent; border: 1px solid #00ffcc; color: #00ffcc; font-family: inherit; font-size: 0.66rem; letter-spacing: 2px; padding: 3px 10px; border-radius: 3px; cursor: pointer; }
 .card button:hover { background: #00ffcc; color: #001010; }
+/* Telemetry is the card that matters: brighter, bigger, and it carries the live feed itself */
+.card.tele { border-color: rgba(0,255,204,0.55); background: rgba(0,255,204,0.07); }
+.card.tele .head { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.card.tele .label { display: inline; font-size: 0.68rem; color: #00ffcc; }
+.card.tele .value { font-size: 1.4rem; margin-top: 8px; white-space: normal; }
+.card.tele .sub { white-space: normal; }
+.card.tele .events { max-height: 168px; margin-top: 8px; }
+/* The secondary cards, and the control that puts them away so the page opens on telemetry */
+.side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#cardsHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#cardsHead .label { font-size: 0.62rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(0,255,204,0.55); }
+#cardsHead button { background: transparent; border: 1px solid rgba(0,255,204,0.45); color: #00ffcc; font-family: inherit; font-size: 0.62rem; letter-spacing: 2px; padding: 3px 9px; border-radius: 3px; cursor: pointer; }
+#cardsHead button:hover { background: #00ffcc; color: #001010; }
+#cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(196px, 1fr)); gap: 10px; }
+#cards.off { display: none; }
 #drill { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 #drill .chip { border: 1px solid rgba(0,255,204,0.22); border-radius: 3px; padding: 3px 8px; font-size: 0.68rem; line-height: 1.4; color: rgba(205,255,245,0.75); }
 #drill .chip b { color: #00ffcc; letter-spacing: 1px; }
@@ -386,6 +401,31 @@ function paintBudget(budget) {
   }
   line.textContent = 'budget ' + fmt(budget.used) + ' / ' + fmt(cap) + ' tokens today'
     + (budget.blocked ? ' - BLOCKED' : budget.exceeded ? ' - SPENT (warn mode)' : '');
+}
+// The secondary cards can be put away so the page opens on telemetry and the endpoint tables. The
+// choice is remembered, since it is a preference about space rather than a state of the service.
+var cardsHidden = false;
+function applyCards() {
+  var cards = document.getElementById('cards');
+  var glance = document.getElementById('glance');
+  var button = document.getElementById('cardToggle');
+  if (cards) { cards.className = cardsHidden ? 'off' : ''; }
+  if (glance) { glance.className = cardsHidden ? 'solo' : ''; }
+  if (button) { button.textContent = cardsHidden ? 'SHOW CARDS' : 'HIDE CARDS'; }
+  try {
+    localStorage.setItem('tactical.cards', cardsHidden ? 'hidden' : 'shown');
+  } catch (ignore) {
+    // a browser with storage turned off simply forgets the choice
+  }
+}
+function toggleCards() { cardsHidden = !cardsHidden; applyCards(); }
+function readCards() {
+  try {
+    cardsHidden = localStorage.getItem('tactical.cards') === 'hidden';
+  } catch (ignore) {
+    // nothing was kept, so the cards stay on
+  }
+  applyCards();
 }
 function addRow(record, fresh) {
   var empty = document.getElementById('lEmpty');
@@ -783,6 +823,7 @@ function selectTreeNode(node) {
   }
 }
 
+readCards();
 paintLive();
 paintTotals();
 loadGlance();
@@ -812,12 +853,33 @@ loadTree();
                 .append("curl commands, <a href=\"/api/health\">/api/health</a> reports both dependencies, ")
                 .append("and <a href=\"/api/telemetry\">/api/telemetry</a> reads the usage records the ")
                 .append("<code>ws://localhost:8080/ws/telemetry</code> socket streams live. The ")
-                .append("Live telemetry panel under the tester puts every completed model call on top ")
-                .append("of its list as it happens, with the running token totals beside it. The ")
+                .append("Live telemetry card at the top of the page puts every completed model call on ")
+                .append("top of its list as it happens, with the running token totals beside it; the ")
+                .append("service cards beside it are secondary and the button above them puts them away ")
+                .append("to save the space, a choice this browser remembers. The ")
                 .append("Idea family tree draws every run of a prompt as one node and its refinements as ")
                 .append("the next generation along, so how the generations relate is one look away. ")
-                .append("<a href=\"/chat\">/chat</a> is the chat page: pick a host, then talk to it.</p>")
+                .append("<a href=\"/chat\">/chat</a> is the chat page: pick a host, then talk to it. ")
+                .append("<a href=\"/swagger-ui.html\">/swagger-ui.html</a> is the same catalog as ")
+                .append("Swagger UI: every operation with its parameters and a TRY IT OUT button, ")
+                .append("drawn from the controllers, with its document at ")
+                .append("<a href=\"/v3/api-docs\">/v3/api-docs</a>.</p>")
                 .append("<section id=\"glance\">")
+                .append("<div class=\"card tele\"><div class=\"head\">")
+                .append("<span class=\"label\">Live telemetry</span>")
+                .append("<span id=\"lState\">OFFLINE</span>")
+                .append("<span id=\"lSubs\" class=\"meta\">0 subscribers</span>")
+                .append("<span id=\"lBudget\" class=\"meta\">budget: none</span>")
+                .append("<button id=\"lButton\" onclick=\"toggleLive()\">CONNECT</button></div>")
+                .append("<span class=\"value\" id=\"lTotals\">0 calls / 0 in / 0 out tokens</span>")
+                .append("<div id=\"drill\"><span class=\"chip\">no call yet</span></div>")
+                .append("<div id=\"lList\" class=\"events\"><div id=\"lEmpty\" class=\"meta\">")
+                .append("No model call recorded yet. Every completed call arrives here as it happens, ")
+                .append("with its input and output tokens.</div></div>")
+                .append("</div>")
+                .append("<div class=\"side\"><div id=\"cardsHead\"><span class=\"label\">Service status</span>")
+                .append("<button id=\"cardToggle\" onclick=\"toggleCards()\">HIDE CARDS</button></div>")
+                .append("<div id=\"cards\">")
                 .append("<div class=\"card\"><span class=\"label\">Active endpoint</span>")
                 .append("<span class=\"value\" id=\"gEndpoint\">-</span>")
                 .append("<span class=\"sub\" id=\"gEndpointSub\">reading the endpoint index...</span></div>")
@@ -837,6 +899,7 @@ loadTree();
                 .append("<div class=\"card\"><span class=\"label\">Dependencies</span>")
                 .append("<span class=\"value\" id=\"gHealth\">-</span>")
                 .append("<span class=\"sub wrap\" id=\"gHealthSub\">reading health...</span></div>")
+                .append("</div></div>")
                 .append("</section>")
                 .append("<section id=\"tester\"><h2>Try a request</h2>")
                 .append("<div class=\"line\"><select id=\"tMethod\"><option>GET</option><option>POST</option>")
@@ -862,16 +925,6 @@ loadTree();
                 .append("answer it draws from.</p>")
                 .append("<div id=\"treeScroll\"><div id=\"tree\"></div></div>")
                 .append("<div id=\"treeDetail\" class=\"meta\">Pick a node.</div>")
-                .append("</section>")
-                .append("<section id=\"live\"><h2>Live telemetry</h2>")
-                .append("<div class=\"line\"><span id=\"lState\">OFFLINE</span>")
-                .append("<span id=\"lSubs\" class=\"meta\">0 subscribers</span>")
-                .append("<span id=\"lTotals\" class=\"meta\">0 calls / 0 in / 0 out tokens</span>")
-                .append("<span id=\"lBudget\" class=\"meta\">budget: none</span>")
-                .append("<button id=\"lButton\" onclick=\"toggleLive()\">CONNECT</button></div>")
-                .append("<div id=\"drill\"><span class=\"chip\">no call yet</span></div>")
-                .append("<div id=\"lList\" class=\"events\"><div id=\"lEmpty\" class=\"meta\">")
-                .append("No model call recorded yet.</div></div>")
                 .append("</section>");
 
         boolean open = false;

@@ -40,6 +40,9 @@ public class SystemController {
         Map<String, Object> body = new LinkedHashMap<>();
         // Personas need neither host, so they are reported before either probe runs
         body.put("personas", personas.list().size());
+        // the hosts themselves, so a caller can say what this service talks to before a probe fails
+        body.put("ollamaHost", ollama.baseUrl());
+        body.put("elasticHost", es.baseUrl());
         try {
             body.put("ollama", true);
             body.put("models", ollama.listModels().size());

@@ -104,7 +104,7 @@ tactical:
     # The chat model a /api/network turn asks for, in the order it prefers them: the first one the
     # host serves is used, so a small model such as qwen3:0.6b answers when llama3 is not pulled.
     # A model named in the request body still wins for that turn.
-    model: ${NETWORK_MODEL:qwen3:0.6b,llama3:latest}
+    model: ${NETWORK_MODEL:llama3:latest,qwen3:0.6b}
 
   elastic:
     # Which endpoint below is used. Label match is case-insensitive, first entry is the fallback.

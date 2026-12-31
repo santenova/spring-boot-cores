@@ -13,6 +13,27 @@ docker compose -f docker/docker-compose.yml --profile cli up -d think
 docker compose -f docker/docker-compose.yml exec think think --help
 ```
 
+## Two roads
+
+`scripts/think.sh` runs the program either in that container or on this machine directly, and picks
+the road itself: the container when docker and `docker/docker-compose.yml` are here, this machine
+otherwise.
+
+| Road | What runs | Needs |
+| --- | --- | --- |
+| `docker` | the `think` container, this folder mounted at `/app` | docker with the compose plugin |
+| `local` | `npx tsx docker/think/src/thinking.ts`, dependencies installed there once | node and npm on the host |
+
+```bash
+scripts/think.sh --where                                  # which road it takes
+scripts/think.sh --local --prompt "what is 2 * 3" --think  # this machine, no container
+scripts/think.sh --docker --help
+THINK_MODE=local scripts/think.sh --help                  # or fix the road for a shell
+```
+
+The two addresses follow the road: the stack's `elasticsearch` and this machine's Ollama in the
+container, `localhost` for both on the host. `scripts/verify-think-cli.sh --both` proves the pair.
+
 ## What is in the folder
 
 | File | What it is |
@@ -37,9 +58,18 @@ Everything the program takes is passed through; the container fills in only what
 
 | Flag | What the container does |
 | --- | --- |
-| `-o, --ollama-url` | `http://host.docker.internal:11434` (this machine's daemon), unless the run names another |
-| `--es-url` | `http://elasticsearch:9200`, unless the run names another |
-| `-F, --file` | `/app/prompts.json`, for a batch run that names none |
+| `-o, --ollama-url` | `OLLAMA_URL`, this machine's daemon by default, unless the run names another |
+| `--es-url` | `ES_URL`, the stack's cluster by default, unless the run names another |
+| `-F, --file` | `THINK_FILE`, `/app/prompts.json` by default, for a batch run that names none |
+
+The two addresses are environment variables, not build arguments, so the same image and the same
+mounted source run on any host:
+
+| Variable | What it sets | Default |
+| --- | --- | --- |
+| `THINK_OLLAMA_URL` | the `OLLAMA_URL` the container starts with | `http://host.docker.internal:11434` |
+| `THINK_ES_URL` | the `ES_URL` the container starts with | `http://elasticsearch:9200` |
+| `THINK_FILE` | the prompt file a batch run reads | `/app/prompts.json` |
 
 `--load` and `--interactive` get no file, since they take their prompts from the session.
 

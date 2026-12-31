@@ -290,8 +290,9 @@ services:
         ES_CLI_REF: ${ES_CLI_REF:-main}
     profiles: ["cli"]
     environment:
-      # The cluster of this stack, by its service name. Override per run with -e ES_URL=...
-      - ES_URL=http://elasticsearch:9200
+      # The cluster this CLI reads: this stack's by its service name, and any other cluster by
+      # setting ES_CLI_ES_URL in .env or the shell - no rebuild, the same image and the same source.
+      - ES_URL=${ES_CLI_ES_URL:-http://elasticsearch:9200}
     depends_on:
       # started, not healthy: a query that runs before the cluster is ready fails on its own, with
       # the cluster's own message, instead of the tool never starting at all
@@ -326,7 +327,7 @@ services:
     ports:
       - "127.0.0.1:8090:8090"
     environment:
-      - ES_URL=http://elasticsearch:9200
+      - ES_URL=${ES_CLI_ES_URL:-http://elasticsearch:9200}
       - ES_CLI_HTTP_PORT=8090
       # One run's limits: how long it may take, and how much of its output is kept
       - ES_CLI_TIMEOUT_MS=${ES_CLI_TIMEOUT_MS:-60000}
@@ -356,7 +357,9 @@ services:
       context: ./think
     profiles: ["cli"]
     environment:
-      - ES_URL=http://elasticsearch:9200
+      # The cluster the CLI reads, and the Ollama it thinks with: both are env, so the same image and
+      # the same mounted source run against any host by setting THINK_ES_URL / THINK_OLLAMA_URL.
+      - ES_URL=${THINK_ES_URL:-http://elasticsearch:9200}
       # The Ollama the app itself uses: this machine's daemon, not the stack's. The stack runs its
       # own Ollama with no host port, so naming it here would reach a second daemon that is not the
       # one serving the app. extra_hosts below maps host.docker.internal on Linux too, and
@@ -408,7 +411,7 @@ services:
     ports:
       - "127.0.0.1:8091:8091"
     environment:
-      - ES_URL=http://elasticsearch:9200
+      - ES_URL=${THINK_ES_URL:-http://elasticsearch:9200}
       - OLLAMA_URL=${THINK_OLLAMA_URL:-http://host.docker.internal:11434}
       - THINK_FILE=${THINK_FILE:-/app/prompts.json}
       - THINK_HTTP_PORT=8091
