@@ -183,6 +183,10 @@ services:
       # tool finds the CLI's HTTP wrapper on the stack network
       - TOOL_BASE_URL=${TOOL_BASE_URL:-http://localhost:8080}
       - TOOL_ES_CLI_URL=${TOOL_ES_CLI_URL:-http://es-cli-http:8090}
+      # Web search: ollama.com's free endpoint when a key is here, DuckDuckGo when it is not. Both
+      # are outbound HTTPS calls, so the tool needs no container and no published port of its own.
+      - WEBSEARCH_PROVIDER=${WEBSEARCH_PROVIDER:-auto}
+      - OLLAMA_WEBSEARCH_KEY=${OLLAMA_WEBSEARCH_KEY:-}
     # The service starts as soon as the containers exist, not when Elasticsearch is healthy. A
     # cluster that is still booting - or one that never booted, because of a host setting or too
     # little memory - must not hold the API at Created with nothing in its log. /api/health reports

@@ -3,6 +3,7 @@ package com.tactical.core.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tactical.core.api.ApiException;
+import com.tactical.core.config.ModelSettings;
 import com.tactical.core.config.TacticalProperties;
 import java.io.IOException;
 import java.net.URI;
@@ -44,18 +45,20 @@ public class OllamaClient {
     private final ObjectMapper mapper;
     private final TokenUsage usage;
     private final BudgetGuard budget;
+    private final ModelSettings settings;
     private final HttpClient http;
     /** Built on the first call to an endpoint marked insecure, then reused. */
     private HttpClient trusting;
 
     /** Builds the client with the configured connect timeout, the endpoint index and the day's cap. */
     public OllamaClient(TacticalProperties props, LlmEndpoints endpoints, ObjectMapper mapper,
-                        TokenUsage usage, BudgetGuard budget) {
+                        TokenUsage usage, BudgetGuard budget, ModelSettings settings) {
         this.props = props;
         this.endpoints = endpoints;
         this.mapper = mapper;
         this.usage = usage;
         this.budget = budget;
+        this.settings = settings;
         Duration connect = props.ollama().connectTimeout() == null
                 ? Duration.ofSeconds(5)
                 : props.ollama().connectTimeout();
@@ -221,6 +224,17 @@ public class OllamaClient {
         return values;
     }
 
+    /**
+     * The sampling settings of this call, written into the body it is building: temperature, top-p
+     * and the token ceiling, from the environment or from the request's own three headers.
+     */
+    private void sampling(Map<String, Object> body) {
+        ModelSettings.Sampling sampling = settings.current();
+        body.put("temperature", sampling.temperature());
+        body.put("top_p", sampling.topP());
+        body.put("max_tokens", sampling.maxTokens());
+    }
+
     /** One non-streaming completion; jsonMode asks the host to answer with a JSON object. */
     public String chat(List<Map<String, String>> messages, String model, boolean jsonMode) {
         budget.check();
@@ -228,6 +242,7 @@ public class OllamaClient {
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", false);
+        sampling(body);
         if (jsonMode) {
             body.put("response_format", Map.of("type", "json_object"));
         }
@@ -290,6 +305,7 @@ public class OllamaClient {
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", false);
+        sampling(body);
         if (jsonMode) {
             body.put("response_format", Map.of("type", "json_object"));
         }
@@ -316,6 +332,7 @@ public class OllamaClient {
         body.put("model", model);
         body.put("messages", messages);
         body.put("stream", true);
+        sampling(body);
         // the host reports the token counts of a streamed answer only when asked for them
         body.put("stream_options", Map.of("include_usage", true));
         long started = System.nanoTime();

@@ -25,10 +25,10 @@ import org.springframework.stereotype.Service;
  * caller does not have to send the same address and headers every time. A tool is a method, a url, a
  * few headers and a body, and any of them may carry a {{placeholder}} that a run fills from its args.
  *
- * <p>The registry is seeded with four tools, the generic curl request first: its url is {{url}}, so a
- * run passes the address it wants and gets what that address answered. Beside it sit the three the
- * stack ships with - the service's own health, its recent telemetry, and the schema-aware
- * Elasticsearch CLI through its HTTP wrapper. A definition is stored under the slug of its name, so
+ * <p>The registry is seeded with five tools, the generic curl request first: its url is {{url}}, so a
+ * run passes the address it wants and gets what that address answered. Beside it sit the four the
+ * stack ships with - the service's own health, its recent telemetry, the schema-aware Elasticsearch
+ * CLI through its HTTP wrapper, and web search. A definition is stored under the slug of its name, so
  * posting the same name again replaces that tool instead of adding a second one, and a seeded tool
  * cannot be deleted - a registry without the curl request has no generic call left.
  */
@@ -69,8 +69,8 @@ public class ToolRegistry {
     private final String esCliUrl;
 
     /**
-     * Seeds the registry: the generic curl request first, then the three the stack ships with. The
-     * two operational tools ask this service itself, so their urls carry no placeholder at all, and
+     * Seeds the registry: the generic curl request first, then the four the stack ships with. The
+     * operational tools ask this service itself, so their urls carry no placeholder of their own, and
      * a run of them forwards the caller's own session - nothing is opened up to make them work.
      */
     public ToolRegistry(@Value("${tactical.tools.base-url:http://localhost:8080}") String baseUrl,
@@ -93,6 +93,11 @@ public class ToolRegistry {
                         + "-i _all --list-fields, and read-only flags only",
                 "POST", this.esCliUrl + "/run", Map.of("Content-Type", "application/json"),
                 "{\"command\": \"{{args}}\"}", true));
+        put(new Tool("websearch", "Web search",
+                "Search the web and get the results back as titles, urls and snippets: pass query, "
+                        + "and provider (ollama or duckduckgo) or limit when the run needs them",
+                "POST", this.baseUrl + "/api/websearch", Map.of("Content-Type", "application/json"),
+                "{\"query\": \"{{query}}\"}", true));
     }
 
     /** Every tool, the seeded one first, in the order they were defined. */

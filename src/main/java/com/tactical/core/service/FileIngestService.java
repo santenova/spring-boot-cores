@@ -18,6 +18,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
@@ -46,6 +50,7 @@ public class FileIngestService {
     private final FileMapping mapping;
     private final EmbeddingService embeddings;
     private final int batchSize;
+    private final int embedConcurrency;
 
     /** Wires the cluster client, the JSON mapper, the record helpers, the embedding model and the batch size. */
     public FileIngestService(EsClient es, ObjectMapper mapper, EmbeddingService embeddings,
@@ -56,6 +61,7 @@ public class FileIngestService {
         this.mapping = new FileMapping(mapper);
         this.embeddings = embeddings;
         this.batchSize = Math.max(1, properties.ingest().batchSize());
+        this.embedConcurrency = Math.max(1, properties.ingest().embedConcurrency());
     }
 
     /**
@@ -412,21 +418,44 @@ public class FileIngestService {
      */
     private int[] embed(List<Map<String, Object>> docs, FileIngestOptions options) {
         List<String> sources = options.sources();
-        int vectors = 0;
-        int failed = 0;
+        // The text each record is embedded from, worked out once on this thread: the calls below
+        // only carry it. A record with no text keeps no vector at all, as before.
+        List<EmbedJob> jobs = new ArrayList<>();
         for (Map<String, Object> doc : docs) {
             String text = sourceText(doc, sources);
-            if (text.isBlank()) {
-                continue;
-            }
-            try {
-                doc.put(options.vectorField(), embeddings.embed(text));
-                vectors++;
-            } catch (RuntimeException error) {
-                failed++;
+            if (!text.isBlank()) {
+                jobs.add(new EmbedJob(doc, text));
             }
         }
-        return new int[]{vectors, failed};
+        if (jobs.isEmpty()) {
+            return new int[]{0, 0};
+        }
+        // One call per record, and each of those is a round trip: the batch is worth waiting for in
+        // parallel. The lanes bound how much of the model host is used at once - a host with a card
+        // takes more, a small one fewer - and every failure is counted rather than aborting the batch.
+        AtomicInteger vectors = new AtomicInteger();
+        AtomicInteger failed = new AtomicInteger();
+        Semaphore lanes = new Semaphore(embedConcurrency);
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (EmbedJob job : jobs) {
+                executor.submit(() -> {
+                    lanes.acquireUninterruptibly();
+                    try {
+                        job.doc().put(options.vectorField(), embeddings.embed(job.text()));
+                        vectors.incrementAndGet();
+                    } catch (RuntimeException error) {
+                        failed.incrementAndGet();
+                    } finally {
+                        lanes.release();
+                    }
+                });
+            }
+        }
+        return new int[]{vectors.get(), failed.get()};
+    }
+
+    /** One record waiting for its vector, and the text that vector is made from. */
+    private record EmbedJob(Map<String, Object> doc, String text) {
     }
 
     /** The text one record is embedded from: its source fields, or the whole record when none is named. */

@@ -5,6 +5,11 @@
 #   ./start.sh --gpu
 #   docker compose -f docker/docker-compose.yml exec ollama nvidia-smi
 #
+# The card goes to every container that can use one: Ollama, which runs the models, and the two
+# thinking-CLI containers (think and think-http), which run the same program as a person or as a
+# tool-registry call. es-cli is left on the CPU on purpose: it reads Elasticsearch and calls no
+# model, so a card would change nothing in it.
+#
 # It is the same as naming both files from the project root:
 #
 #   docker compose -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up -d
@@ -50,3 +55,22 @@ services:
       for t in $$(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done;
       for i in $$(echo qwen3:0.6b qwen3:latest llama3:latest nomic-embed-text:latest); do ollama pull $$i; done;
       kill $$s"
+  # The thinking CLI and its HTTP wrapper: the same card the models run on, reserved for a run of
+  # the program. count: all hands over every card on this machine; name one - count: 1 - when the
+  # host has more than one and the stack should share them out.
+  think:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+  think-http:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

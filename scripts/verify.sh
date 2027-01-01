@@ -14,6 +14,9 @@
 #   VERIFY_COLOR=0 scripts/verify.sh                   # no colour, for a log or a CI annotation
 #   VERIFY_FAST=2 VERIFY_SLOW=20 scripts/verify.sh     # what counts as fast and slow, 1s and 5s
 #   VERIFY_CHAT_MODEL=qwen3:0.6b VERIFY_EMBED_MODEL=all-minilm scripts/verify.sh
+#   VERIFY_TEMPERATURE=0.2 VERIFY_TOP_P=0.8 VERIFY_MAX_TOKENS=256 scripts/verify.sh
+#                                                      # the sampling every call of the run carries,
+#                                                      # over the service's own settings (0.7, 0.9, 512)
 #                                                      # the models the run names, over the index's
 #
 # The network section is the same turns scripts/seed-network.sh runs on its own. Every check prints
@@ -38,6 +41,14 @@ trap 'rm -rf "$TMP"' EXIT
 # With the session gateway on, every call needs the Keycloak session a browser would have: session.sh
 # logs in with the seeded test user into AUTH, and with SESSION_ENABLED=false it is a no-op.
 AUTH=()
+
+# The sampling every request of the run carries: the three headers below override the service's own
+# settings for that one call, so a run can answer at its own temperature, top-p and token ceiling
+# without restarting anything. Unset, they are the service's defaults: 0.7, 0.9 and 512.
+TEMPERATURE="${VERIFY_TEMPERATURE:-0.7}"
+TOP_P="${VERIFY_TOP_P:-0.9}"
+MAX_TOKENS="${VERIFY_MAX_TOKENS:-512}"
+SAMPLING=(-H "X-Model-Temperature: $TEMPERATURE" -H "X-Model-Top-P: $TOP_P" -H "X-Model-Max-Tokens: $MAX_TOKENS")
 
 # ---- colour -----------------------------------------------------------------------------------
 # On a terminal every line says its verdict at a glance: PASS green, FAIL red, SKIP yellow, and each
@@ -103,6 +114,8 @@ config() {
   printf '  %squery%s     %s\n' "$DIM" "$RESET" "$QUERY"
   printf '  %stimeouts%s  %ss per request, %ss per network turn, %ss per tool run\n' \
     "$DIM" "$RESET" "$TIMEOUT" "$NETWORK_TIMEOUT" "${VERIFY_CLI_TIMEOUT:-300}"
+  printf '  %ssampling%s  temperature %s, top-p %s, max tokens %s\n' \
+    "$DIM" "$RESET" "$TEMPERATURE" "$TOP_P" "$MAX_TOKENS"
   printf '  %ssession%s   %s\n' "$DIM" "$RESET" "$session"
   printf '  %sdevice%s    %s\n' "$DIM" "$RESET" "${DEVICE:-read with the first section}"
   printf '  %scolour%s    %s - fast <= %ss green, slow >= %ss red, VERIFY_COLOR=0 for plain\n' \
@@ -213,8 +226,9 @@ report() { # report <PASS|FAIL> <label> <detail> <status and time> <file> [no di
 }
 
 # Every request is bounded, so an endpoint that never answers fails its own pipeline instead
-# of holding the whole run open. Raise VERIFY_TIMEOUT on a slow model host.
-curl() { command curl -sS --max-time "$TIMEOUT" "${AUTH[@]}" "$@" -w '%{http_code} %{time_total}'; }
+# of holding the whole run open. Raise VERIFY_TIMEOUT on a slow model host. Every request also
+# carries the run's sampling headers, so no call answers at settings other than the ones printed.
+curl() { command curl -sS --max-time "$TIMEOUT" "${AUTH[@]}" "${SAMPLING[@]}" "$@" -w '%{http_code} %{time_total}'; }
 
 check() { # check <label> <status and time> <detail>
   if [ "$(status "$2")" = "200" ]; then
@@ -239,7 +253,7 @@ post() { # post <label> <path> <json>
 
 post_network() { # post_network <label> <path> <json> - a network turn, bounded by NETWORK_TIMEOUT
   local code
-  code=$(command curl -sS --max-time "$NETWORK_TIMEOUT" "${AUTH[@]}" -o "$TMP/$1.out" -w '%{http_code} %{time_total}' \
+  code=$(command curl -sS --max-time "$NETWORK_TIMEOUT" "${AUTH[@]}" "${SAMPLING[@]}" -o "$TMP/$1.out" -w '%{http_code} %{time_total}' \
     -X POST "$BASE$2" -H 'Content-Type: application/json' -d "$3")
   check "$1" "$code" "$2"
 }
@@ -550,7 +564,8 @@ say "3  Chat - one complete answer, then a streamed one, each with and without a
 post chat /api/chat '{"prompt":"Name one species that ingests microplastics, in one word."}'
 post chat-persona /api/chat '{"prompt":"Name one species that ingests microplastics, in one word.","persona":"marine-biologist"}'
 code=$(curl -sS -N -o "$TMP/stream.out" -w '%{http_code}' -X POST "$BASE/api/chat/stream" \
-  -H 'Content-Type: application/json' -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web."}')
+  "${SAMPLING[@]}" -H 'Content-Type: application/json' \
+  -d '{"prompt":"Summarise in one sentence how microplastics enter the marine food web."}')
 check stream "$code" "/api/chat/stream"
 if grep -q '"done":true' "$TMP/stream.out" 2>/dev/null; then
   pass=$((pass + 1))

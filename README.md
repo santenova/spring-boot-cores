@@ -334,7 +334,7 @@ With no argument at all start.sh prints that menu instead of starting anything.
 | docker/docker-compose.lan.yml | publishes Ollama on 0.0.0.0:11434 | another device on the network |
 | docker/docker-compose.prod.yml | unpublishes the two wrappers and turns the gateway on | a deployment |
 | docker/docker-compose.auth.yml | SESSION_ENABLED=true, SESSION_MODE from the shell | a session spent on login, sessions or the trail |
-| docker/docker-compose.gpu.yml | hands the NVIDIA card to Ollama; needs the NVIDIA Container Toolkit beside the driver | a GPU host, Linux or WSL2 |
+| docker/docker-compose.gpu.yml | hands the NVIDIA card to Ollama and to the two thinking-CLI containers; needs the NVIDIA Container Toolkit beside the driver | a GPU host, Linux or WSL2 |
 
 The stack's Ollama has no host port, so it runs beside the Ollama installed on this machine without
 a collision: the app calls the container by service name, and 11434 on the host still belongs to the
@@ -423,6 +423,9 @@ The full list, with a comment each, is .env.example.
 | OLLAMA_PROXY_URL / OLLAMA_DOCKER_URL / OLLAMA_HOST_URL / OLLAMA_NGROK_URL | - | the same host by the other roads, one endpoint each |
 | LLM_ACTIVE | ollama-host | the endpoint every model call goes to; the seed marks only the this-machine entry active |
 | NETWORK_MODEL | llama3:latest,qwen3:0.6b | the model a /api/network turn asks for, first one the host serves wins |
+| LLM_TEMPERATURE | 0.7 | the sampling of every completion; lower is more focused, higher is more creative |
+| LLM_TOP_P | 0.9 | the nucleus the host samples from, so a smaller value keeps the answer on the likely tokens |
+| LLM_MAX_TOKENS | 512 | the ceiling on one answer, in tokens |
 | ES_URL, ES_URL_2 | http://localhost:9200 | the clusters; ES_ACTIVE picks one |
 | ES_USERNAME, ES_PASSWORD | empty | basic auth for a secured cluster |
 | ES_INDEX_PREFIX | knowledge_core_ | the prefix every core index is named with |
@@ -431,8 +434,12 @@ The full list, with a comment each, is .env.example.
 | BUDGET_MODE, BUDGET_DAILY_TOKENS | warn, 0 | what the active endpoint may spend a day |
 | SESSION_ENABLED, SESSION_MODE | false, enforce | the Keycloak gateway |
 | INGEST_BATCH_SIZE | 10000 | records per bulk request on a file import |
+| INGEST_EMBED_CONCURRENCY | 4 | embedding calls of one batch in flight at once |
+| VIRTUAL_THREADS | true | one virtual thread per request, so a slow dependency holds no pool thread |
 | S3_DEFAULT_PROFILE, S3_MAX_OBJECTS | default, 100 | the tenant a request lands on, and the ceiling per call |
 | TOOL_BASE_URL, TOOL_ES_CLI_URL | http://localhost:8080, http://es-cli-http:8090 | what the seeded tools call |
+| WEBSEARCH_PROVIDER, WEBSEARCH_MAX_RESULTS | auto, 5 | which web search provider answers first, and the ceiling on one call |
+| OLLAMA_WEBSEARCH_URL, OLLAMA_WEBSEARCH_KEY | https://ollama.com/api/web_search, empty | ollama.com's free web search, and the key it needs; without one DuckDuckGo answers |
 | THINK_OLLAMA_URL, THINK_FILE, THINK_TIMEOUT_MS | http://host.docker.internal:11434, /app/prompts.json, 900000 | the thinking CLI's own defaults; the Ollama address is this machine's daemon, and http://ollama:11434 names the stack's own |
 
 ## Project structure
@@ -505,12 +512,20 @@ there without an edit.
     VERIFY_NETWORK_TIMEOUT=1800 scripts/verify.sh      # the bound on one network turn, 900s by default
     VERIFY_CLI_TIMEOUT=600 scripts/verify.sh           # the bound on one tool container run, 300s
     VERIFY_ES_CLI_URL=http://localhost:8090 VERIFY_THINK_URL=http://localhost:8091 scripts/verify.sh
+    VERIFY_TEMPERATURE=0.2 VERIFY_TOP_P=0.8 VERIFY_MAX_TOKENS=256 scripts/verify.sh
+                                                       # the sampling every call of the run carries
 
 Every check prints PASS or FAIL with its HTTP status, the time it took and a one-line digest of the
 answer; each section closes with its own tally and the run ends with a table of the sections, the
 total time, the request count and the slowest call. It stops at once when the service does not
 answer, and its exit code is the number of failures. scripts/test.sh runs the same calls as plain
 curl, one response per step, for reading a single step on its own or piping it into jq.
+
+Every request the run sends also carries its sampling: temperature, top-p and the token ceiling, as
+the X-Model-Temperature, X-Model-Top-P and X-Model-Max-Tokens headers. They override the service's
+own settings for that one call, so a run can answer at 0.2 and 256 tokens without a restart, and the
+run opens by printing the three it uses. Unset, they are the service's defaults: 0.7, 0.9 and 512,
+which are LLM_TEMPERATURE, LLM_TOP_P and LLM_MAX_TOKENS in its own environment.
 
 On a terminal the run is coloured: PASS green, FAIL red, SKIP yellow, and every timing by its own
 speed - green at or under VERIFY_FAST seconds, red at or over VERIFY_SLOW, yellow between the two -
@@ -575,7 +590,8 @@ docs/endpoints/full-api-reference.md every call in one file.
 | Search | POST /api/search, /api/search/tags, /summary, /keywords, /questions, /gaps, /inventory |
 | Queue | GET,POST /api/queue, GET,DELETE /api/queue/{id}, POST /api/queue/{id}/run, GET /api/queue/{id}/runs |
 | Session | GET /api/session/login, /callback, /status, /sessions, /audit, POST /api/session/logout, /key/rotate, DELETE /api/session/sessions/{id}, GET /internal/session/validate |
-| Custom tools | GET,POST /api/tools, GET,DELETE /api/tools/{id}, POST /api/tools/{id}/run, POST /api/tools/es-cli/run |
+| Custom tools | GET,POST /api/tools, GET,DELETE /api/tools/{id}, POST /api/tools/{id}/run, POST /api/tools/es-cli/run, POST /api/tools/websearch/run |
+| Web search | POST /api/websearch, GET /api/websearch/providers |
 | Cores | GET /api/cores, GET,POST /api/cores/{name}/mapping, DELETE /api/cores/{name} |
 | Prompt versions | GET,POST /api/prompts, GET,PUT,DELETE /api/prompts/{id}, GET,POST /api/prompts/{id}/versions, GET /api/prompts/{id}/versions/{version}, GET /api/prompts/{id}/active, POST /api/prompts/{id}/activate |
 | Scrolling | POST /api/scroll, /api/scroll/next, /api/scroll/clear |
@@ -682,6 +698,17 @@ docs/endpoints/full-api-reference.md every call in one file.
 Both CLI containers publish a wrapper on the loopback address, which is the same endpoint the tool
 registry calls inside the stack. es-cli-http answers the schema-aware CLI, think-http the thinking
 CLI; nginx routes to neither, and neither accepts a flag that would take a run off this stack.
+
+Web search is the fifth seeded tool and needs no container: it is part of the service, and both of
+its providers are outbound HTTPS calls - ollama.com's free endpoint when OLLAMA_WEBSEARCH_KEY is
+set, DuckDuckGo's HTML endpoint otherwise. POST /api/websearch takes a query, and provider or limit
+when a run wants to pin them; GET /api/websearch/providers says which one is tried first and
+whether the key is there.
+
+    curl -s -X POST $B/api/websearch -H "Content-Type: application/json" \
+      -d '{"query":"microplastics in marine food webs","limit":5}'
+    curl -s -X POST $B/api/tools/websearch/run -H "Content-Type: application/json" \
+      -d '{"args":{"query":"microplastics","provider":"duckduckgo"}}'
 
     # the wrapper itself: its limits, and the flags a run may use
     curl -s http://localhost:8090/health

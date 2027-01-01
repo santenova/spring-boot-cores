@@ -2,8 +2,8 @@
 
 The [project README](../README.md) covers building, running and operating the service,
 [architecture.md](architecture.md) draws how the pieces fit, and [use-cases.md](use-cases.md) says
-what the service is good for. This folder is the API reference: 176
-calls in 20 areas, one file per area, plus every call in one file. The same catalog
+what the service is good for. This folder is the API reference: 180
+calls in 21 areas, one file per area, plus every call in one file. The same catalog
 feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so
 the three can never disagree.
 
@@ -33,7 +33,8 @@ the three can never disagree.
 - [PROMPT VERSIONS](endpoints/prompts.md) - 10 calls
 - [INDICE SCROLLING](endpoints/scroll.md) - 4 calls
 - [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) - 9 calls
-- [CUSTOM TOOLS](endpoints/tools.md) - 7 calls
+- [WEB SEARCH](endpoints/websearch.md) - 3 calls
+- [CUSTOM TOOLS](endpoints/tools.md) - 8 calls
 - [CORES, EXPORT & REPORTS](endpoints/cores.md) - 6 calls
 
 ## The areas
@@ -58,7 +59,8 @@ the three can never disagree.
 | [PROMPT VERSIONS](endpoints/prompts.md) | 10 | A prompt is a stored template with a history: every revision is kept in the order it was written, one is marked active, and the active one is what a caller gets when it names no version. |
 | [INDICE SCROLLING](endpoints/scroll.md) | 4 | A whole index read a page at a time. from/size stops at ten thousand documents; a scroll does not, because the cluster holds a cursor and hands out one page per call from a single snapshot. Open it, ask it for pages... |
 | [SESSION GATEWAY (KEYCLOAK)](endpoints/session.md) | 9 | With tactical.session.enabled true every /api call needs a Keycloak login, and the key issued for that session is the credential: a browser carries it in an HttpOnly cookie, a client sends it as a bearer token. |
-| [CUSTOM TOOLS](endpoints/tools.md) | 7 | A small registry of named HTTP requests the API can make on its behalf: a method, a url, a few headers and a body, each able to carry a {{placeholder}} a run fills from its args. |
+| [WEB SEARCH](endpoints/websearch.md) | 3 | One call, two free providers. ollama.com's web search answers first when a key is configured - it needs the API key of a free ollama.com account, set as OLLAMA_WEBSEARCH_KEY - and DuckDuckGo answers otherwise... |
+| [CUSTOM TOOLS](endpoints/tools.md) | 8 | A small registry of named HTTP requests the API can make on its behalf: a method, a url, a few headers and a body, each able to carry a {{placeholder}} a run fills from its args. |
 | [CORES, EXPORT & REPORTS](endpoints/cores.md) | 6 | The vector field can be repaired on an existing core; the export leaves the vector out on purpose. |
 
 Back to the [project README](../README.md).

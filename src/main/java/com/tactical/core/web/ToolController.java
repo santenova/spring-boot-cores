@@ -19,8 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * The custom tool registry: the tools the API can call, and the endpoint that runs one. The first
  * tool is the generic curl request, which makes any address reachable in one call. Behind it sit the
- * three the stack ships with: the service's own health, its recent telemetry, and the schema-aware
- * Elasticsearch CLI through its HTTP wrapper.
+ * four the stack ships with: the service's own health, its recent telemetry, the schema-aware
+ * Elasticsearch CLI through its HTTP wrapper, and web search.
  */
 @RestController
 @RequestMapping("/api/tools")

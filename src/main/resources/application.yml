@@ -1,9 +1,22 @@
 server:
   port: ${SERVER_PORT:8080}
+  # The answers here are JSON, Markdown and the API page, and they compress well: a search answer
+  # of a few hundred documents leaves at a fraction of its size, which matters over a slow link.
+  compression:
+    enabled: true
+    min-response-size: 2KB
+    mime-types: application/json,application/xml,text/html,text/plain,text/css,text/markdown,application/javascript
 
 spring:
   application:
     name: tactical-core
+  # Every request this service serves is dominated by a blocking call: Elasticsearch, the model
+  # host, a tool container. A virtual thread per request lets thousands of those wait at once
+  # instead of holding a pool thread each, which is what a fan-out ingest or a busy chat page
+  # needs. The JDK is 21 already, so nothing else has to change.
+  threads:
+    virtual:
+      enabled: ${VIRTUAL_THREADS:true}
   mvc:
     # A model stream can run for minutes; the servlet async timeout must not cut it
     async:
@@ -24,6 +37,29 @@ tactical:
     embedding-model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
     connect-timeout: 5s
     read-timeout: 180s
+
+  # The sampling every completion carries, whatever endpoint or operation it belongs to. All three
+  # come from the environment, so a run can be made more focused or more creative without editing a
+  # request; one call can still differ with the X-Model-Temperature, X-Model-Top-P and
+  # X-Model-Max-Tokens headers.
+  model:
+    # lower is more focused, higher is more creative
+    temperature: ${LLM_TEMPERATURE:0.7}
+    # controls diversity via nucleus sampling
+    top-p: ${LLM_TOP_P:0.9}
+    # the ceiling on one answer
+    max-tokens: ${LLM_MAX_TOKENS:512}
+
+  websearch:
+    # Web search behind the seeded websearch tool: two free providers, one call. auto asks
+    # ollama.com's web search first and falls back to DuckDuckGo when there is no key, when it
+    # answers nothing, or when it fails; ollama or duckduckgo pins one of them for a run.
+    provider: ${WEBSEARCH_PROVIDER:auto}
+    max-results: ${WEBSEARCH_MAX_RESULTS:5}
+    # ollama.com's own web search, which needs the API key of a free ollama.com account.
+    ollama-url: ${OLLAMA_WEBSEARCH_URL:https://ollama.com/api/web_search}
+    # Empty means the ollama provider is skipped and DuckDuckGo answers, which needs no key at all
+    ollama-key: ${OLLAMA_WEBSEARCH_KEY:}
 
   llm:
     # The endpoint every model call goes to: an id from the index below, or one added at runtime
@@ -132,6 +168,10 @@ tactical:
     # Records per bulk request on a file import. 10000 keeps a large file to a handful of
     # requests without building the whole payload up front.
     batch-size: ${INGEST_BATCH_SIZE:10000}
+    # How many embedding calls of one batch may be in flight at once. Each record needs its own
+    # call, so this is what turns a slow import into a fast one: 4 overlaps the round trips
+    # without loading the model host, raise it on a host with a card and lower it on a small one.
+    embed-concurrency: ${INGEST_EMBED_CONCURRENCY:4}
     auto:
       # Re-ingestion on a timer. Off by default: the service ingests when it is asked to.
       enabled: ${INGEST_AUTO_ENABLED:false}

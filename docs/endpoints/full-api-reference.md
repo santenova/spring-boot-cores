@@ -1,6 +1,6 @@
 # tactical-core API reference
 
-Every endpoint the service answers, as Markdown: 176 calls in 20 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
+Every endpoint the service answers, as Markdown: 180 calls in 21 areas, one file per area. The same catalog feeds the documentation page at `http://localhost:8080/` and the JSON help document at `/api/help`, so the three can never disagree.
 
 - **Base URL** - `http://localhost:8080` unless a command names another host.
 - **Keys** - with `tactical.security.enabled` on, every `/api` call carries a key in `X-API-Key` or as `Authorization: Bearer`. An unknown or missing key answers 401, a key over its per-minute rate answers 429. The documentation page, the chat page, Swagger UI with its document, `/api/health`, `/api/help` and the telemetry socket stay open.
@@ -9,6 +9,7 @@ Every endpoint the service answers, as Markdown: 176 calls in 20 areas, one file
 - **Bodies** - JSON, except a multipart upload; every option of a file import is also readable from the query string, so a long request can be posted either way.
 - **Streams** - `POST /api/chat/stream`, and the two imports asked with `stream=true`, answer SSE `data:` frames; `WS /ws/telemetry` answers one `telemetry.event` frame per completed model call.
 - **Budgets** - a daily token cap per endpoint warns or refuses with 429, and the spend is shown beside the totals in `/api/llm/usage` and `/api/telemetry`.
+- **Sampling** - every completion carries a temperature, a top-p and a token ceiling, configured once for the whole service by `LLM_TEMPERATURE` (0.7), `LLM_TOP_P` (0.9) and `LLM_MAX_TOKENS` (512). One call overrides them for itself with `X-Model-Temperature`, `X-Model-Top-P` and `X-Model-Max-Tokens`; a value that is not a number is ignored, and a call made outside a request - a scheduled pipeline, a background ingest - always uses the configured three.
 
 ## The areas
 
@@ -32,7 +33,8 @@ Every endpoint the service answers, as Markdown: 176 calls in 20 areas, one file
 | [PROMPT VERSIONS](prompts.md) | 10 | A prompt is a stored template with a history: every revision is kept in the order it was written, one is marked active, and the active one is what a caller gets when it names no version. |
 | [INDICE SCROLLING](scroll.md) | 4 | A whole index read a page at a time. from/size stops at ten thousand documents; a scroll does not, because the cluster holds a cursor and hands out one page per call from a single snapshot. Open it, ask it for pages... |
 | [SESSION GATEWAY (KEYCLOAK)](session.md) | 9 | With tactical.session.enabled true every /api call needs a Keycloak login, and the key issued for that session is the credential: a browser carries it in an HttpOnly cookie, a client sends it as a bearer token. |
-| [CUSTOM TOOLS](tools.md) | 7 | A small registry of named HTTP requests the API can make on its behalf: a method, a url, a few headers and a body, each able to carry a {{placeholder}} a run fills from its args. |
+| [WEB SEARCH](websearch.md) | 3 | One call, two free providers. ollama.com's web search answers first when a key is configured - it needs the API key of a free ollama.com account, set as OLLAMA_WEBSEARCH_KEY - and DuckDuckGo answers otherwise... |
+| [CUSTOM TOOLS](tools.md) | 8 | A small registry of named HTTP requests the API can make on its behalf: a method, a url, a few headers and a body, each able to carry a {{placeholder}} a run fills from its args. |
 | [CORES, EXPORT & REPORTS](cores.md) | 6 | The vector field can be repaired on an existing core; the export leaves the vector out on purpose. |
 
 ## Every endpoint at a glance
@@ -202,12 +204,16 @@ Every endpoint the service answers, as Markdown: 176 calls in 20 areas, one file
 | DELETE | `/api/session/sessions/{id}` | [SESSION GATEWAY (KEYCLOAK)](session.md) |
 | GET | `/api/session/audit` | [SESSION GATEWAY (KEYCLOAK)](session.md) |
 | GET | `/internal/session/validate` | [SESSION GATEWAY (KEYCLOAK)](session.md) |
+| POST | `/api/websearch` | [WEB SEARCH](websearch.md) |
+| POST | `/api/websearch (pinned)` | [WEB SEARCH](websearch.md) |
+| GET | `/api/websearch/providers` | [WEB SEARCH](websearch.md) |
 | GET | `/api/tools` | [CUSTOM TOOLS](tools.md) |
 | GET | `/api/tools/{id}` | [CUSTOM TOOLS](tools.md) |
 | POST | `/api/tools` | [CUSTOM TOOLS](tools.md) |
 | POST | `/api/tools/{id}/run` | [CUSTOM TOOLS](tools.md) |
 | POST | `/api/tools/service-health/run` | [CUSTOM TOOLS](tools.md) |
 | POST | `/api/tools/es-cli/run` | [CUSTOM TOOLS](tools.md) |
+| POST | `/api/tools/websearch/run` | [CUSTOM TOOLS](tools.md) |
 | DELETE | `/api/tools/{id}` | [CUSTOM TOOLS](tools.md) |
 | GET | `/api/cores` | [CORES, EXPORT & REPORTS](cores.md) |
 | GET | `/api/cores/verify/mapping` | [CORES, EXPORT & REPORTS](cores.md) |

@@ -74,8 +74,11 @@ public record TacticalProperties(Ollama ollama, Llm llm, Elastic elastic, Search
                           String clientSecret, String redirectUri, String cookieName, List<String> admins) {
     }
 
-    /** auto carries the scheduled re-ingestion switch, batchSize the records per bulk request. */
-    public record Ingest(Auto auto, int batchSize) {
+    /**
+     * auto carries the scheduled re-ingestion switch, batchSize the records per bulk request, and
+     * embedConcurrency how many embedding calls of one batch may be in flight at once.
+     */
+    public record Ingest(Auto auto, int batchSize, int embedConcurrency) {
 
         /** The timer: on or off, the core it rebuilds, whether it embeds, and its topics. */
         public record Auto(boolean enabled, String coreName, boolean embed, List<String> queries) {
