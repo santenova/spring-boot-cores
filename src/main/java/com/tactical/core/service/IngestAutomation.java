@@ -44,7 +44,7 @@ public class IngestAutomation {
         }
         try {
             IngestJob job = jobs.submit(new IngestRequest(queries, auto.coreName(), true, auto.embed(), null,
-                    null, null, null));
+                    null, null, null, null));
             log.info("Scheduled ingestion queued as job {} for core {}", job.id(), job.coreName());
         } catch (RuntimeException error) {
             log.warn("Scheduled ingestion could not be queued: {}", error.getMessage());

@@ -71,11 +71,17 @@ public class IngestService {
         String indexName = index.coreIndex(request.coreName());
         List<String> log = new ArrayList<>();
 
-        List<String> sourceIndices = index.sourceIndices();
+        // A request that names its sources reads those alone: a run pointed at one index stays on
+        // that index whatever else the cluster holds, which is what a repeatable test needs
+        List<String> sourceIndices = namedSources(request.sourceIndices());
+        if (sourceIndices.isEmpty()) {
+            sourceIndices = index.sourceIndices();
+        }
         if (sourceIndices.isEmpty()) {
             throw new ApiException(404, "No source indices to ingest from - add documents to Elasticsearch first");
         }
-        log.add("Source indices: " + sourceIndices.size());
+        log.add("Source indices: " + sourceIndices.size()
+                + (sourceIndices.size() <= 3 ? " " + sourceIndices : ""));
         log.add("Target core: " + indexName + " (" + index.ensureIndex(indexName, withVectors) + ")");
         if (withVectors) {
             IndexService.EnsureResult ensured = index.ensureEmbeddingField(indexName, embeddings.dims());
@@ -243,6 +249,26 @@ public class IngestService {
             log.add("  expansion failed (" + error.getMessage() + ") - using the plain query");
             return List.of(query);
         }
+    }
+
+    /** The sources a request names, cleaned of blanks and repeats; empty when it names none. */
+    private static List<String> namedSources(List<String> requested) {
+        List<String> out = new ArrayList<>();
+        if (requested == null) {
+            return out;
+        }
+        for (String name : requested) {
+            if (name == null) {
+                continue;
+            }
+            for (String part : name.split(",")) {
+                String index = part.trim();
+                if (!index.isEmpty() && !out.contains(index)) {
+                    out.add(index);
+                }
+            }
+        }
+        return out;
     }
 
     /** Searches every source index for one term and normalises the hits into documents. */

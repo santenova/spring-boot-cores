@@ -106,6 +106,7 @@ public class IngestLog {
         parameters.put("skipSingleTag", request.skipSingleTag());
         parameters.put("relevanceCheck", request.relevanceCheck());
         parameters.put("relevanceThreshold", request.relevanceThreshold());
+        parameters.put("sourceIndices", request.sourceIndices());
         return parameters;
     }
 

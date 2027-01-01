@@ -283,7 +283,8 @@ public class PipelineRunner {
                 IngestResult result = ingest.run(new IngestRequest(queries, text(step.get("coreName")),
                         flag(step.get("expandQueries")), flag(step.get("embed")),
                         number(step.get("resultLimit")), flag(step.get("skipSingleTag")),
-                        flag(step.get("relevanceCheck")), decimal(step.get("relevanceThreshold"))));
+                        flag(step.get("relevanceCheck")), decimal(step.get("relevanceThreshold")),
+                        strings(step.get("sourceIndices"))));
                 state.text = result.index() + ": " + result.indexed() + " documents indexed, "
                         + result.vectors() + " vectors";
                 return result;

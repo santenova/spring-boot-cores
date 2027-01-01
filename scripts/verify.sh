@@ -13,14 +13,11 @@
 #   VERIFY_ES_CLI_URL=http://localhost:8090 VERIFY_THINK_URL=http://localhost:8091 scripts/verify.sh
 #   VERIFY_COLOR=0 scripts/verify.sh                   # no colour, for a log or a CI annotation
 #   VERIFY_FAST=2 VERIFY_SLOW=20 scripts/verify.sh     # what counts as fast and slow, 1s and 5s
+#   VERIFY_CHAT_MODEL=qwen3:0.6b VERIFY_EMBED_MODEL=all-minilm scripts/verify.sh
+#                                                      # the models the run names, over the index's
 #
-# The network section is the same example turns scripts/seed-network.sh runs on its own, so a slow
-# or failing turn can be read there without the rest of the run. Every check prints PASS or FAIL
-# with its status, its time and a digest of the answer, and a failure echoes the cluster's own
-# message underneath. On a terminal the run is coloured - PASS green, FAIL red, SKIP yellow, each
-# timing by its own speed - and piped it prints plain. Every section closes with its tally, and the
-# run ends with a table of the sections, the total time, the request count and the slowest call. It
-# stops at once when the service does not answer, and its exit code is the number of failures.
+# The network section is the same turns scripts/seed-network.sh runs on its own. Every check prints
+# PASS or FAIL with its status, time and digest, and the run ends with a table and its failures.
 set -u
 
 BASE="${1:-http://localhost:8080}"
@@ -28,17 +25,18 @@ BASE="${BASE%/}"
 CORE="${2:-verify}"
 QUERY="${VERIFY_QUERY:-microplastics in marine food webs and marine conservation}"
 TIMEOUT="${VERIFY_TIMEOUT:-180}"
-# A network turn is a whole conversation: the planner, a persona per subtask and a merge, and a
-# manifest request writes a document per project. It gets its own, longer bound so the slowest
-# turn of the run is measured instead of cut off.
+# A network turn is a whole conversation - the planner, a persona per subtask and a merge - and a
+# manifest request writes a document per project, so it gets its own, longer bound.
 NETWORK_TIMEOUT="${VERIFY_NETWORK_TIMEOUT:-900}"
 CORE_INDEX="knowledge_core_$CORE"
+# The one index the ingest reads: the run names its source instead of taking whatever else the
+# cluster holds, so the same ingest is the same ingest on a laptop and on a full cluster
+SOURCE_INDEX="${VERIFY_SOURCE_INDEX:-knowledge_base_local_records}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# With the session gateway on, every call below needs the Keycloak session a browser would have.
-# scripts/session.sh logs in with the seeded test user and puts the header in AUTH, which the curl
-# wrapper sends; with SESSION_ENABLED=false it is a no-op and AUTH stays empty.
+# With the session gateway on, every call needs the Keycloak session a browser would have: session.sh
+# logs in with the seeded test user into AUTH, and with SESSION_ENABLED=false it is a no-op.
 AUTH=()
 
 # ---- colour -----------------------------------------------------------------------------------
@@ -379,6 +377,10 @@ hosts_read() {
   ES_HOST=$(grep -o '"elasticHost":"[^"]*"' "$TMP/hosts-health.json" 2>/dev/null | head -1 | cut -d'"' -f4)
   LLM_ACTIVE=$(grep -o '"active":"[^"]*"' "$TMP/hosts-endpoints.json" 2>/dev/null | head -1 | cut -d'"' -f4)
   read -r LLM_MODEL LLM_EMBED <<< "$(active_models "$TMP/hosts-endpoints.json")"
+  # VERIFY_CHAT_MODEL and VERIFY_EMBED_MODEL win over the index, for a host that serves models the
+  # active row does not name: the run then reports and speaks of what that host actually serves
+  [ -n "${VERIFY_CHAT_MODEL:-}" ] && LLM_MODEL="$VERIFY_CHAT_MODEL"
+  [ -n "${VERIFY_EMBED_MODEL:-}" ] && LLM_EMBED="$VERIFY_EMBED_MODEL"
 }
 
 # Whether the model host answers on a card or on the CPU, read from the host itself: Ollama reports
@@ -711,19 +713,18 @@ get cores /api/cores
 
 say "5  Ingest - expand, one search per term, tag, index (no vectors)"
 # The shipped sample documents first, so the wide net finds something on a fresh cluster. Not
-# counted: a cluster that already holds documents needs no samples - but its answer is printed, so
-# a run whose ingest finds no source index says so here instead of failing on the ingest alone.
+# counted, but printed: a run whose ingest finds no source index says so here rather than there.
 code=$(curl -sS -o "$TMP/samples.out" -w '%{http_code}' -X POST "$BASE/api/samples/import" \
   -H 'Content-Type: application/json' -d '{}')
 printf '  INFO  %-20s %-4s %-8s %s\n' "samples" "$(status "$code")" "$(secs "$code")" \
   "/api/samples/import (the shipped documents, not counted)"
 # The wide net is bounded here: its default is the whole page, so the cost of this step would
 # otherwise follow whatever the cluster holds and a full cluster would time the step out
-post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false,\"resultLimit\":20}"
+post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false,\"resultLimit\":20,\"sourceIndices\":[\"$SOURCE_INDEX\"]}"
 # The optional relevance pass: every expanded term is searched on its own, the merged matches are
 # scored against the query as it was asked, and only what clears the threshold is tagged. The wide
 # net is small here, so the pass costs a handful of model calls instead of the whole page
-post ingest-relevance /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false,\"resultLimit\":5,\"relevanceCheck\":true,\"relevanceThreshold\":0.4}"
+post ingest-relevance /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":false,\"resultLimit\":5,\"relevanceCheck\":true,\"relevanceThreshold\":0.4,\"sourceIndices\":[\"$SOURCE_INDEX\"]}"
 expect ingest-relevance-filtered "$TMP/ingest-relevance.out" '"filtered":' "the answer counts what the relevance pass filtered"
 expect ingest-relevance-threshold "$TMP/ingest-relevance.out" 'relevance (min 0.4)' "the log names the threshold it applied"
 expect ingest-relevance-expanded "$TMP/ingest-relevance.out" 'expanded into' "the query was expanded before the searches"

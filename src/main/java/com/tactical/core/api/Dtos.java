@@ -175,13 +175,13 @@ public final class Dtos {
     }
 
     /**
-     * One ingest: the topics, the core they build, and the switches that shape it (query
-     * expansion, embeddings, the per-query limit, whether thin matches are dropped, and the
-     * optional relevance pass with the score a match has to reach to be kept).
+     * One ingest: the topics, the core they build, the switches that shape it (expansion,
+     * embeddings, the per-query limit, thin matches, the relevance pass and its threshold) and the
+     * source indices to read - every non-core index of the cluster when that list is left out.
      */
     public record IngestRequest(List<String> queries, String coreName, Boolean expandQueries, Boolean embed,
                                 Integer resultLimit, Boolean skipSingleTag, Boolean relevanceCheck,
-                                Double relevanceThreshold) {
+                                Double relevanceThreshold, List<String> sourceIndices) {
     }
 
     /**
