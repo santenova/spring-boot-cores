@@ -4,7 +4,9 @@
 #
 # Build args are the ones the one-shot image takes, so both point at the same repository and ref.
 
-FROM node:22-alpine
+# The same two stages as the one-shot image: the checkout and its dependencies are built once, and
+# git and the npm cache stay out of the image that serves the endpoint.
+FROM node:22-alpine AS build
 
 RUN apk add --no-cache git
 
@@ -20,7 +22,19 @@ RUN if [ -f package.json ]; then \
     fi \
  && if [ -f app/package.json ]; then \
       cd app && if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi; \
-    fi
+    fi \
+ && npm cache clean --force
+
+FROM node:22-alpine
+
+# bash and ca-certificates, as in the one-shot image: the wrapper is started by node, and a shell
+# inside it is the same bash the scripts here are written for
+RUN apk add --no-cache bash ca-certificates
+
+COPY --from=build /app /app
+
+# The checkout's own directory, as in the one-shot image: the runner resolves the CLI from here
+WORKDIR /app
 
 # The entrypoint the one-shot image uses is the runner here too, so which file the CLI is started
 # from is resolved in one place

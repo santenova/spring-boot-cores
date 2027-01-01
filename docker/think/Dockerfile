@@ -8,9 +8,16 @@
 
 FROM node:22-alpine
 
+# bash and ca-certificates first: the entrypoint and every script of this project are bash, an exec
+# into the container should behave like the host's shell (docker compose exec think bash), and the
+# model host or cluster a run names may well be behind TLS.
+RUN apk add --no-cache bash ca-certificates
+
 # tsx is the runner of the project's own npm scripts; installed here, a run never spends time
 # resolving it. typescript comes with it so a --help or a type check inside the container works.
-RUN npm install -g tsx@4 typescript@5
+# The cache is dropped in the same layer, which keeps the global install to what it actually uses.
+RUN npm install -g --no-audit --no-fund tsx@4 typescript@5 \
+ && npm cache clean --force
 
 WORKDIR /app
 

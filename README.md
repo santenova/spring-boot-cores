@@ -736,6 +736,19 @@ whether the key is there.
 A run answers ok, the exit code, how long it took and its output; a flag the wrapper does not offer
 answers 400 with the flags it does, before anything is started.
 
+Both images carry bash and ca-certificates on top of node:22-alpine, so a shell inside a container
+is the shell the scripts here are written for - and a TLS cluster or model host verifies without an
+extra install:
+
+    docker compose -f docker/docker-compose.yml exec es-cli bash
+    docker compose -f docker/docker-compose.yml exec think bash
+
+The es-cli image is built in two stages: the repository is cloned and its dependencies installed in a
+builder, and only the finished /app is copied into the image that runs. git and the npm cache stay in
+the builder, so the image a container starts from is smaller and carries nothing it does not use at
+runtime. The think image installs its runner (tsx and typescript) the same way, its npm cache dropped
+in the layer that filled it.
+
 ### Two roads for each CLI
 
 Both CLIs run either inside their container or on this machine directly, from the same wrapper and

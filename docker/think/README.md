@@ -45,12 +45,57 @@ container, `localhost` for both on the host. `scripts/verify-think-cli.sh --both
 | entrypoint.sh | installs the dependencies into the volume when package.json changes, then hands over |
 | think | `npx tsx src/thinking.ts` with the stack's addresses |
 | server.mjs | the same run behind `POST /run`, for the tool registry |
+| src/followUp.ts | answers the question a reply ends on, in a conversation only |
 
 ## How it differs from es-cli
 
 The program is mounted, not copied: `docker/think` is the container's `/app`, so an edit is live on
 the next run. Dependencies sit in the `think-modules` volume and are installed only when
 `package.json` changes. `tsx` is in the image, and the healthcheck says when the CLI is ready.
+
+## Answering the question a reply ends on
+
+A reply very often closes with a question it asks the user - "Can you help me with the following
+task?" - and in a conversation nobody answers it: the CLI prints the reply, the turn is over, and the
+task the model offered to take on never starts. `src/followUp.ts` closes that gap: it lifts the
+question out of the reply, sends the confirmation back as the user's message and appends the answer,
+so one prompt carries through.
+
+```ts
+import { answerTrailingQuestions } from './followUp.js';
+
+// the one round trip the class already has - the method that sends a message and returns the reply
+private async send(message: string): Promise<string> { /* ... */ }
+
+async ask(prompt: string, followUp = true): Promise<string> {
+  const reply = await this.send(prompt);
+  if (!followUp) return reply;
+  const { reply: answered } = await answerTrailingQuestions(reply, (message) => this.send(message));
+  return answered;
+}
+```
+
+The same two lines go in `chat()`, after the reply is in hand. The callback is the raw send, not
+`ask` itself: handing `ask` back in would run this pass through itself.
+
+```ts
+// the confirmation the pass sends, from "Can you help me with the following task?"
+"Yes, help me with the following task."
+```
+
+Only the conversational methods call it. A batch run walks a prompt file and writes what came back,
+so nothing of this is reached from it and its output stays what it was. What counts as the question:
+
+| Reply ends with | Answered |
+| --- | --- |
+| a sentence ending in `?`, after a paragraph | yes, with the confirmation above |
+| a fenced code block whose last line is a question | no, code is not the model asking |
+| a statement, a list, or an open code fence | no |
+
+| Variable | What it does | Default |
+| --- | --- | --- |
+| `THINK_FOLLOWUP` | `0` turns the pass off | on |
+| `THINK_FOLLOWUP_ROUNDS` | how many questions of one reply are answered | 1 |
 
 ## Arguments
 
