@@ -926,48 +926,7 @@ else
   printf '  SKIP  %-16s no answer from %s/health - outside compose, set VERIFY_THINK_URL\n' "cli-think" "$THINK_CLI_URL"
 fi
 
-echo "15 Cleanup ? it would drop the documents:"
 
-
-set=$(curl -s "$ESBASE/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
-for i in $set; do
-    printf '  curl -X DELETE %s/%s\n' "$ESBASE" "$i"
-done
-
-printf '  curl -X DELETE %s/knowledge_file_verify_http\n' "$ESBASE"
-printf '  curl -X DELETE %s/api/cores/%s\n' "$ESBASE" "$CORE_INDEX"
-printf '  curl -X DELETE %s/knowledge_file_verify_upload\n' "$ESBASE"
-printf '  curl -X DELETE %s/knowledge_file_verify_csv\n' "$ESBASE"
-printf '  curl -X DELETE %s/knowledge_file_verify_piped\n' "$ESBASE"
-printf '  curl -X DELETE %s/knowledge_file_verify_quoted\n' "$ESBASE"
-printf '  curl -X DELETE %s/knowledge_file_verify_documents\n' "$ESBASE"
-printf '  curl -X DELETE %s/knowledge_file_verify_personas\n' "$ESBASE"
-printf '  curl -X DELETE %s/knowledge_file_verify_personas_export\n' "$ESBASE"
-printf '  # the split indices: knowledge_set_verify_set_<stamp>_videos and _tweets\n'
-printf '  # the two auto-named uploads: knowledge_file_records_<stamp>, one per upload\n'
-
-echo ""
-read -r -p "Do you want to run cleanup? [y/N]: " choice
-
-if [[ "$choice" =~ ^[Yy]$ ]]; then
-    echo "Running cleanup..."
-    for i in $set; do
-        curl -s -X DELETE "$ESBASE/$i"
-    done
-
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_http"
-    curl -s -X DELETE "$ESBASE/api/cores/$CORE_INDEX"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_upload"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_csv"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_piped"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_quoted"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_documents"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_personas"
-    curl -s -X DELETE "$ESBASE/knowledge_file_verify_personas_export"
-    echo -e "\nCleanup complete."
-else
-    echo "Cleanup skipped."
-fi
 
 
 close_section
@@ -993,5 +952,38 @@ else
   printf '  FAIL - %s of %s checks did not\n' "$fail" "$((pass + fail))"
   printf '  failed:%s\n' "$FAILED"
   [ "$fail" -gt 125 ] && fail=125
+fi
+
+
+echo "15 Cleanup ? it would drop the documents:"
+
+
+set=$(curl -s "$ESBASE/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
+for i in $set; do
+    printf '  curl -X DELETE %s/%s\n' "$ESBASE" "$i"
+done
+
+
+echo ""
+read -r -p "Do you want to run cleanup? [y/N]: " choice
+
+if [[ "$choice" =~ ^[Yy]$ ]]; then
+    echo "Running cleanup..."
+    for i in $set; do
+        curl -s -X DELETE "$ESBASE/$i"
+    done
+
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_http"
+    curl -s -X DELETE "$ESBASE/api/cores/$CORE_INDEX"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_upload"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_csv"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_piped"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_quoted"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_documents"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_personas"
+    curl -s -X DELETE "$ESBASE/knowledge_file_verify_personas_export"
+    echo -e "\nCleanup complete."
+else
+    echo "Cleanup skipped."
 fi
 exit "$fail"

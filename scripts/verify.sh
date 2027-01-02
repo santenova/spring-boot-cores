@@ -34,7 +34,7 @@ NETWORK_TIMEOUT="${VERIFY_NETWORK_TIMEOUT:-900}"
 CORE_INDEX="knowledge_core_$CORE"
 # The one index the ingest reads: the run names its source instead of taking whatever else the
 # cluster holds, so the same ingest is the same ingest on a laptop and on a full cluster
-SOURCE_INDEX="${VERIFY_SOURCE_INDEX:-knowledge_base_local_records}"
+SOURCE_INDEX="${VERIFY_SOURCE_INDEX:-knowledge_*}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -484,7 +484,7 @@ expect llm-local-seeded "$TMP/llm-endpoints.out" '"id":"ollama-local"' "the loop
 expect llm-host "$TMP/llm-endpoints.out" 'host.docker.internal' "the this-machine Ollama host is in the index, reached at host.docker.internal"
 
 say "1b Endpoint index - define a host, activate one, remove it again"
-post llm-define /api/llm/endpoints '{"id":"local-test","label":"Local test","baseUrl":"http://localhost:11434/v1","chatModel":"llama3:latest","embeddingModel":"nomic-embed-text"}'
+post llm-define /api/llm/endpoints '{"id":"local-test","label":"Local test","baseUrl":"http://localhost:11434/v1","chatModel":"'$VERIFY_CHAT_MODEL'","embeddingModel":"nomic-embed-text"}'
 post llm-activate /api/llm/endpoints/ollama-host/activate '{}'
 del llm-delete /api/llm/endpoints/local-test
 
@@ -1206,4 +1206,41 @@ else
   printf '  %sfailed:%s%s\n' "$RED" "$FAILED" "$RESET"
   [ "$fail" -gt 125 ] && fail=125
 fi
+
+
+
+
+
+echo "15 Cleanup ? it would drop the documents:"
+
+ES_HOST="http://localhost:9200"
+set=$(curl -s "$ES_HOST/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
+for i in $set; do
+    printf '  curl -X DELETE %s/%s\n' "$ES_HOST" "$i"
+done
+
+
+echo ""
+read -r -p "Do you want to run cleanup? [y/N]: " choice
+
+if [[ "$choice" =~ ^[Yy]$ ]]; then
+    echo "Running cleanup..."
+    for i in $set; do
+        curl -s -X DELETE "$ES_HOST/$i"
+    done
+
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_http"
+    curl -s -X DELETE "$ES_HOST/api/cores/$CORE_INDEX"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_upload"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_csv"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_piped"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_quoted"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_documents"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_personas"
+    curl -s -X DELETE "$ES_HOST/knowledge_file_verify_personas_export"
+    echo -e "\nCleanup complete."
+else
+    echo "Cleanup skipped."
+fi
+
 exit "$fail"

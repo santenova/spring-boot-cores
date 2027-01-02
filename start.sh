@@ -31,6 +31,7 @@
 # so it is passed explicitly - and SESSION_MODE, OLLAMA_CHAT_MODEL, KEYCLOAK_* and the rest are set
 # there rather than on this line. --lan and --prod both change the Ollama port mapping and
 # contradict each other: whichever is named last wins, and that is prod.
+
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -40,6 +41,9 @@ cd "$HERE"
 # below starts with these flags.
 ENV_FILE=""
 [ -f "$HERE/.env" ] && ENV_FILE="--env-file .env"
+
+export $(cat .env | grep -E -v '(^#|\ )' .env | xargs)
+
 
 # One line of what a script does: the first comment under its shebang, without the script's own
 # name in front of it - the column beside it already says which file this is.
