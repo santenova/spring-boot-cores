@@ -230,7 +230,7 @@ report() { # report <PASS|FAIL> <label> <detail> <status and time> <file> [no di
 # carries the run's sampling headers, so no call answers at settings other than the ones printed.
 curl() { command curl -sS --max-time "$TIMEOUT" "${AUTH[@]}" "${SAMPLING[@]}" "$@" -w '%{http_code} %{time_total}'; }
 
-check() { # check <label> <status and time> <detail>
+check() { # check <label> <status and time> <detail>//
   if [ "$(status "$2")" = "200" ]; then
     report PASS "$1" "$3" "$2" "$TMP/$1.out"
   else
@@ -289,6 +289,14 @@ absent() { # absent <label> <file> <pattern> <what>
   else
     report PASS "$1" "$4" "-" "$2" quiet
   fi
+}
+
+
+# seed required data
+seed() {
+  for i in api/samples/import api/pipeline/seed api/personas/import; do  curl -XPOST  $BASE/$i; done;
+    
+  post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
 }
 
 # The plan a network turn produced, read from the plan array the answer carries: every step names
@@ -459,6 +467,7 @@ fi
 hosts_read
 
 say "1  Installation - the pages a browser opens"
+seed
 # the root a browser opens: the API documentation page, not a JSON envelope
 get home /
 expect home-html "$TMP/home.out" '<!doctype html>' "the root answers with the API documentation page"
@@ -1214,7 +1223,7 @@ fi
 echo "15 Cleanup ? it would drop the documents:"
 
 ES_HOST="http://localhost:9200"
-set=$(curl -s "$ES_HOST/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
+set=$(curl -s "$ES_HOST/_cat/indices?h=index" | grep -E "^knowledge_")
 for i in $set; do
     printf '  curl -X DELETE %s/%s\n' "$ES_HOST" "$i"
 done

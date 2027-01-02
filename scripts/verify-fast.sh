@@ -254,6 +254,13 @@ del() { # del <label> <path>
   check "$1" "$code" "$2"
 }
 
+# seed required data
+seed() {
+  for i in api/samples/import api/pipeline/seed api/personas/import; do  curl -XPOST  $BASE/$i; done;
+    
+  post ingest /api/ingest "{\"queries\":[\"$QUERY\"],\"coreName\":\"$CORE\",\"embed\":true}"
+}
+
 say "0  Preflight - does the service answer at all"
 if ! curl -o "$TMP/preflight.out" "$BASE/api/health" >/dev/null; then
   printf '  %sFAIL%s  %-16s no answer from %s\n' "$C_RED" "$C_RESET" "preflight" "$BASE"
@@ -269,6 +276,7 @@ if [ -f "$(dirname "$0")/session.sh" ]; then
 fi
 
 say "1  Installation - the service, both dependencies, and the LLM endpoint index"
+seed
 # the root a browser opens: the API documentation page, not a JSON envelope
 get home /
 expect home-html "$TMP/home.out" '<!doctype html>' "the root answers with the API documentation page"
@@ -958,7 +966,7 @@ fi
 echo "15 Cleanup ? it would drop the documents:"
 
 
-set=$(curl -s "$ESBASE/_cat/indices?h=index" | grep -E "^knowledge_(set|file_)")
+set=$(curl -s "$ESBASE/_cat/indices?h=index" | grep -E "^knowledge_")
 for i in $set; do
     printf '  curl -X DELETE %s/%s\n' "$ESBASE" "$i"
 done
